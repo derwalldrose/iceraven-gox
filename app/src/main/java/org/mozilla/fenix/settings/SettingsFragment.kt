@@ -72,6 +72,7 @@ import org.mozilla.fenix.R
 import org.mozilla.fenix.components.Components
 import org.mozilla.fenix.components.accounts.FenixFxAEntryPoint
 import org.mozilla.fenix.databinding.AmoCollectionOverrideDialogBinding
+import org.mozilla.fenix.goxproxy.GoxProxySettingsDialog
 import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
 import org.mozilla.fenix.ext.application
 import org.mozilla.fenix.ext.components
@@ -548,6 +549,13 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
                     null
                 }
 
+                resources.getString(R.string.pref_key_gox_proxy_settings) -> {
+                    GoxProxySettingsDialog.show(requireContext()) {
+                        preference.summary = GoxProxySettingsDialog.summary(requireContext())
+                    }
+                    null
+                }
+
                 resources.getString(R.string.pref_key_link_sharing) -> {
                     SettingsFragmentDirections.actionSettingsFragmentToLinkSharingFragment()
                 }
@@ -658,6 +666,8 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
             FeatureFlags.customExtensionCollectionFeature,
         )
         setupGeckoLogsPreference(settings)
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_gox_proxy_settings))?.summary =
+            GoxProxySettingsDialog.summary(requireContext())
         setupHttpsOnlyPreferences(settings)
         setupIPProtectionPreferences(components.ipProtection.store)
         setupNotificationPreference(NotificationManagerCompat.from(requireContext()).areNotificationsEnabled())

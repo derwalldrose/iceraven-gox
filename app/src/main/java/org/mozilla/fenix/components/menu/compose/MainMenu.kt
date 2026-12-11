@@ -158,6 +158,8 @@ fun MainMenu(
     onSettingsButtonClick: () -> Unit,
     onDnsOverHttpsClick: () -> Unit = {},
     onAiChatClick: () -> Unit = {},
+    proxySwitchLabel: String? = null,
+    onProxySwitchClick: () -> Unit = {},
     onCustomizeHomepageButtonClick: () -> Unit,
     onBookmarkPageMenuClick: () -> Unit,
     onEditBookmarkButtonClick: () -> Unit,
@@ -330,6 +332,13 @@ fun MainMenu(
                 beforeIconPainter = painterResource(id = iconsR.drawable.mozac_ic_globe_24),
                 onClick = onAiChatClick,
             )
+            if (proxySwitchLabel != null) {
+                MenuItem(
+                    label = proxySwitchLabel,
+                    beforeIconPainter = painterResource(id = iconsR.drawable.mozac_ic_globe_24),
+                    onClick = onProxySwitchClick,
+                )
+            }
             if (accessPoint == MenuAccessPoint.Home) {
                 MenuItem(
                     label = stringResource(id = R.string.browser_menu_customize_homepage),

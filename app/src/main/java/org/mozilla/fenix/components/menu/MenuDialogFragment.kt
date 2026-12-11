@@ -76,6 +76,7 @@ import mozilla.components.support.utils.ext.isLandscape
 import mozilla.components.support.utils.ext.pixelSizeFor
 import mozilla.components.support.utils.ext.top
 import mozilla.telemetry.glean.private.NoExtras
+import org.mozilla.fenix.goxproxy.GoxProxy
 import org.mozilla.fenix.GleanMetrics.Events
 import org.mozilla.fenix.GleanMetrics.Vpn
 import org.mozilla.fenix.R
@@ -540,6 +541,13 @@ class MenuDialogFragment : BottomSheetDialogFragment() {
                             }
                                 .collectAsState(initial = false)
 
+                            val goxSwitch =
+                                if (args.accesspoint == MenuAccessPoint.Browser) {
+                                    GoxProxy.switchForPage(settings, selectedTab?.content?.url)
+                                } else {
+                                    null
+                                }
+
                             MainMenu(
                                 accessPoint = args.accesspoint,
                                 account = account,
@@ -583,6 +591,20 @@ class MenuDialogFragment : BottomSheetDialogFragment() {
                                 },
                                 onDnsOverHttpsClick = {
                                     menuStore.dispatch(MenuAction.Navigate.DnsOverHttps)
+                                },
+                                proxySwitchLabel =
+                                    goxSwitch?.let {
+                                        getString(
+                                            if (it.direct) R.string.gox_proxy_open_direct else R.string.gox_proxy_open_via_proxy,
+                                        )
+                                    },
+                                onProxySwitchClick = {
+                                    val tab = selectedTab
+                                    if (goxSwitch != null && tab != null) {
+                                        GoxProxy.remember(goxSwitch)
+                                        components.useCases.sessionUseCases.loadUrl(goxSwitch.url, tab.id)
+                                    }
+                                    dismiss()
                                 },
                                 onSettingsButtonClick = {
                                     menuStore.dispatch(MenuAction.Navigate.Settings)

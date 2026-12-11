@@ -5,4 +5,16 @@
     <string name="gox_doh_delete">Delete</string>
     <string name="gox_doh_save">Save</string>
     <string name="gox_doh_txt_host" translatable="false">TXT</string>
+
+    <string name="gox_proxy_settings_title">Proxy and direct sites</string>
+    <string name="gox_proxy_settings_off">Off</string>
+    <string name="gox_proxy_prefix_hint">Proxy address, e.g. https://proxy.example.com/token/</string>
+    <string name="gox_proxy_direct_hint">Direct sites, comma separated (subdomains included)</string>
+    <string name="gox_proxy_settings_note">Direct sites open without the proxy; other websites open through it. When a page fails to connect, the other route opens in a new tab. Leave the address empty to turn this off.</string>
+    <string name="gox_proxy_settings_reset">Default sites</string>
+    <string name="gox_proxy_settings_invalid">The proxy address must start with https:// or http://</string>
+    <string name="gox_proxy_open_via_proxy">Open through proxy</string>
+    <string name="gox_proxy_open_direct">Open directly</string>
+    <string name="gox_proxy_fallback_proxy">Connection failed, opened through the proxy</string>
+    <string name="gox_proxy_fallback_direct">Proxy failed, opened directly</string>
 </resources>

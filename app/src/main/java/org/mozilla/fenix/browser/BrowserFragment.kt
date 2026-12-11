@@ -70,6 +70,7 @@ import org.mozilla.fenix.compose.snackbar.SnackbarState
 import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
 import org.mozilla.fenix.ext.application
 import org.mozilla.fenix.ext.components
+import org.mozilla.fenix.goxproxy.GoxProxy
 import org.mozilla.fenix.ext.getRectWithScreenLocation
 import org.mozilla.fenix.ext.isGoogleSearchEngine
 import org.mozilla.fenix.ext.nav
@@ -579,7 +580,47 @@ class BrowserFragment : BaseBrowserFragment(), UserInteractionHandler, SystemIns
                 requireContext(),
                 contextMenuCandidateAppLinksUseCases,
             ) +
-            createOpenWithGoogleLensCandidate(context)
+            createOpenWithGoogleLensCandidate(context) +
+            createGoxProxySwitchCandidates(context)
+    }
+
+    /** Long press on a link: open it the other way (directly, or through the proxy) in a new tab. */
+    private fun createGoxProxySwitchCandidates(context: Context): List<ContextMenuCandidate> {
+        fun linkOf(hitResult: HitResult): String? =
+            when (hitResult) {
+                is HitResult.UNKNOWN -> hitResult.src
+                is HitResult.IMAGE_SRC -> hitResult.uri
+                else -> null
+            }?.takeIf { it.isHttpUrl() }
+
+        fun candidate(id: String, label: Int, direct: Boolean) =
+            ContextMenuCandidate(
+                id = id,
+                label = context.getString(label),
+                showFor = { _, hitResult ->
+                    val link = linkOf(hitResult)
+                    link != null && GoxProxy.switchForLink(context.components.settings, link)?.direct == direct
+                },
+                action = { tab, hitResult ->
+                    val link = linkOf(hitResult)
+                    val switch = link?.let { GoxProxy.switchForLink(context.components.settings, it) }
+                    if (switch != null) {
+                        GoxProxy.remember(switch)
+                        context.components.useCases.tabsUseCases.addTab(
+                            url = switch.url,
+                            selectTab = true,
+                            parentId = tab.id,
+                            contextId = tab.contextId,
+                            private = tab.content.private,
+                        )
+                    }
+                },
+            )
+
+        return listOf(
+            candidate("gox.contextmenu.open_direct", R.string.gox_proxy_open_direct, direct = true),
+            candidate("gox.contextmenu.open_via_proxy", R.string.gox_proxy_open_via_proxy, direct = false),
+        )
     }
 
     private fun navigateToShareFragment(
