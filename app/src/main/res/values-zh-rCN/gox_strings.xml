@@ -3,12 +3,10 @@
 <string name="gox_doh_edit">编辑</string>
 <string name="gox_doh_delete">删除</string>
 <string name="gox_doh_save">保存</string>
-<string name="gox_proxy_settings_title">代理与直连</string>
+<string name="gox_proxy_settings_title">代理切换</string>
 <string name="gox_proxy_settings_off">未开启</string>
 <string name="gox_proxy_prefix_hint">代理地址，如 https://proxy.example.com/token/</string>
-<string name="gox_proxy_direct_hint">直连站点，逗号分隔（含子域名）</string>
-<string name="gox_proxy_settings_note">直连站点不经过代理，其他网站通过代理打开。连接失败时自动在新标签页换另一种方式打开。代理地址留空即关闭。</string>
-<string name="gox_proxy_settings_reset">默认站点</string>
+<string name="gox_proxy_settings_note">网页照常打开。连接失败时，自动在新标签页换另一种方式（直连或通过此代理）打开。长按链接或在主菜单里可以手动切换。留空即关闭。</string>
 <string name="gox_proxy_settings_invalid">代理地址必须以 https:// 或 http:// 开头</string>
 <string name="gox_proxy_open_via_proxy">通过代理打开</string>
 <string name="gox_proxy_open_direct">直连打开</string>

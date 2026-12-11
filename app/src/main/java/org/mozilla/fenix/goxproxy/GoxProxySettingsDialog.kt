@@ -15,7 +15,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.mozilla.fenix.R
 import org.mozilla.fenix.ext.components
 
-/** Settings dialog for the proxy address and the direct-site list. */
+/** Settings dialog for the proxy address. */
 object GoxProxySettingsDialog {
     private const val PADDING_DP = 20
 
@@ -36,14 +36,6 @@ object GoxProxySettingsDialog {
                 isSingleLine = true
                 setText(settings.goxProxyPrefix)
             }
-        val sitesField =
-            EditText(context).apply {
-                hint = context.getString(R.string.gox_proxy_direct_hint)
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                    InputType.TYPE_TEXT_VARIATION_URI
-                minLines = 2
-                setText(ProxyRouting.parseSites(settings.goxDirectSites).joinToString(", "))
-            }
         val note =
             TextView(context).apply {
                 text = context.getString(R.string.gox_proxy_settings_note)
@@ -55,7 +47,6 @@ object GoxProxySettingsDialog {
                 setPadding(pad, pad / 2, pad, 0)
                 val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 addView(prefixField, lp)
-                addView(sitesField, lp)
                 addView(note, lp)
             }
 
@@ -64,14 +55,10 @@ object GoxProxySettingsDialog {
                 .setTitle(R.string.gox_proxy_settings_title)
                 .setView(layout)
                 .setNegativeButton(android.R.string.cancel) { d: DialogInterface, _ -> d.cancel() }
-                .setNeutralButton(R.string.gox_proxy_settings_reset, null)
                 .setPositiveButton(R.string.gox_doh_save, null)
                 .create()
 
         dialog.setOnShowListener {
-            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
-                sitesField.setText(ProxyRouting.parseSites(ProxyRouting.DEFAULT_DIRECT_SITES).joinToString(", "))
-            }
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                 val rawPrefix = prefixField.text.toString().trim()
                 val prefix = ProxyRouting.normalizePrefix(rawPrefix)
@@ -80,7 +67,6 @@ object GoxProxySettingsDialog {
                     return@setOnClickListener
                 }
                 settings.goxProxyPrefix = prefix.orEmpty()
-                settings.goxDirectSites = ProxyRouting.parseSites(sitesField.text.toString()).joinToString(",")
                 dialog.dismiss()
                 onSaved()
             }

@@ -59,12 +59,6 @@ class AppRequestInterceptor(
             return null
         }
 
-        if (!isSubframeRequest) {
-            GoxProxy.routeTopLevel(context.components.settings, uri, lastUri, isRedirect)?.let {
-                return RequestInterceptor.InterceptionResponse.Url(it)
-            }
-        }
-
         val services = context.components.services
         return listOf(
                 services.appLinksInterceptor,

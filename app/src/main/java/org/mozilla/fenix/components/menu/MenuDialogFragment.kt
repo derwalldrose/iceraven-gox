@@ -543,7 +543,7 @@ class MenuDialogFragment : BottomSheetDialogFragment() {
 
                             val goxSwitch =
                                 if (args.accesspoint == MenuAccessPoint.Browser) {
-                                    GoxProxy.switchForPage(settings, selectedTab?.content?.url)
+                                    GoxProxy.switchFor(settings, selectedTab?.content?.url)
                                 } else {
                                     null
                                 }
@@ -601,7 +601,6 @@ class MenuDialogFragment : BottomSheetDialogFragment() {
                                 onProxySwitchClick = {
                                     val tab = selectedTab
                                     if (goxSwitch != null && tab != null) {
-                                        GoxProxy.remember(goxSwitch)
                                         components.useCases.sessionUseCases.loadUrl(goxSwitch.url, tab.id)
                                     }
                                     dismiss()

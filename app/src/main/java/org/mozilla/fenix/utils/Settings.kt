@@ -3348,12 +3348,6 @@ class Settings(
         default = "",
     )
 
-    /** Sites (and subdomains) that open without the proxy; an empty value means none. */
-    var goxDirectSites by stringPreference(
-        key = appContext.getPreferenceKey(R.string.pref_key_gox_direct_sites),
-        default = org.mozilla.fenix.goxproxy.ProxyRouting.DEFAULT_DIRECT_SITES,
-    )
-
     /** Retrieves the current DohSettingsMode based on trrMode */
     fun getDohSettingsMode(): Engine.DohSettingsMode {
         return when (trrMode) {

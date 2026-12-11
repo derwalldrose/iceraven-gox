@@ -9,12 +9,9 @@ package org.mozilla.fenix.goxproxy
  * addresses look like `<prefix><scheme>/<host>/<path>`, e.g.
  * `https://proxy.example.com/token/https/github.com/explore`.
  *
- * Same model as the FusionProxy homepage: hosts in the direct list (and their subdomains) open
- * without the proxy, every other website opens through it. Pure string logic, no Android types.
+ * Pure string logic, no Android types.
  */
 object ProxyRouting {
-    const val DEFAULT_DIRECT_SITES = "google.com,linux.do,nodeseek.com"
-
     /** Returns the prefix with a trailing slash, or null when [input] is not an http(s) URL. */
     fun normalizePrefix(input: String): String? {
         val trimmed = input.trim()
@@ -24,24 +21,6 @@ object ProxyRouting {
         val rest = trimmed.substring(scheme.length + 3)
         if (rest.contains('?') || rest.contains('#')) return null
         return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
-    }
-
-    /** Splits a list typed by the user (commas, spaces or new lines) into bare host names. */
-    fun parseSites(input: String): List<String> =
-        input
-            .split(',', ' ', '\n', '\t', ';', '，')
-            .mapNotNull { normalizeSite(it) }
-            .distinct()
-
-    /** Accepts `example.com`, `*.example.com` or a full URL; returns the lower-case host or null. */
-    fun normalizeSite(raw: String): String? {
-        var s = raw.trim().lowercase()
-        if (s.isEmpty()) return null
-        if (schemeOf(s) != null) s = hostOf(s) ?: return null
-        s = s.removePrefix("*.").removePrefix(".").trimEnd('.', '/')
-        if (s.isEmpty() || !s.contains('.')) return null
-        if (!s.all { it.isLetterOrDigit() || it == '.' || it == '-' }) return null
-        return s
     }
 
     fun isProxied(url: String, prefix: String): Boolean = prefix.isNotEmpty() && url.startsWith(prefix)
@@ -64,12 +43,6 @@ object ProxyRouting {
         val host = tail.takeWhile { it != '/' && it != '?' && it != '#' }
         if (host.isEmpty() || !host.contains('.')) return null
         return "$scheme://$tail"
-    }
-
-    /** True when [host] equals a listed site or is a subdomain of one. */
-    fun matches(host: String, sites: Collection<String>): Boolean {
-        val h = host.lowercase().trimEnd('.')
-        return sites.any { h == it || h.endsWith(".$it") }
     }
 
     /** Lower-case host of an http(s) URL without user info and port, or null. */

@@ -599,13 +599,12 @@ class BrowserFragment : BaseBrowserFragment(), UserInteractionHandler, SystemIns
                 label = context.getString(label),
                 showFor = { _, hitResult ->
                     val link = linkOf(hitResult)
-                    link != null && GoxProxy.switchForLink(context.components.settings, link)?.direct == direct
+                    link != null && GoxProxy.switchFor(context.components.settings, link)?.direct == direct
                 },
                 action = { tab, hitResult ->
                     val link = linkOf(hitResult)
-                    val switch = link?.let { GoxProxy.switchForLink(context.components.settings, it) }
+                    val switch = link?.let { GoxProxy.switchFor(context.components.settings, it) }
                     if (switch != null) {
-                        GoxProxy.remember(switch)
                         context.components.useCases.tabsUseCases.addTab(
                             url = switch.url,
                             selectTab = true,

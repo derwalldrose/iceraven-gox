@@ -16,21 +16,20 @@ import org.mozilla.fenix.utils.Settings
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Proxy routing in the browser, the same way the FusionProxy homepage does it: direct-listed
- * sites open directly, other websites open through the proxy. When a page fails to connect the
- * other route is tried automatically in a new tab, so the failed tab and its address stay.
+ * Switching between opening a page directly and through the web proxy. Navigation itself is left
+ * as it is: pages opened directly (e.g. Google) keep opening their links directly, proxied pages
+ * keep their links on the proxy. On top of that:
+ * - a page that fails to connect is opened the other way in a new tab;
+ * - long press on a link, or the main menu for the current page, opens it the other way.
  *
  * Off until a proxy address is set in Settings.
  */
 object GoxProxy {
-    /** Hosts the user chose to open directly in this session (long press, menu, or fallback). */
-    private val sessionDirectHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
     /** Fallback targets opened recently, so reloading a failed tab does not open more tabs. */
     private val recentFallbacks = ConcurrentHashMap<String, Long>()
     private const val FALLBACK_DEDUPE_MS = 30_000L
 
-    /** Connection-level failures that a different route can fix. */
+    /** Connection-level failures that the other route can fix. */
     private val FALLBACK_ERRORS =
         setOf(
             ErrorType.ERROR_NET_INTERRUPT,
@@ -46,57 +45,14 @@ object GoxProxy {
 
     fun prefix(settings: Settings): String? = ProxyRouting.normalizePrefix(settings.goxProxyPrefix)
 
-    fun directSites(settings: Settings): List<String> = ProxyRouting.parseSites(settings.goxDirectSites)
-
-    private fun isDirectHost(settings: Settings, host: String): Boolean =
-        ProxyRouting.isLocalHost(host) ||
-            ProxyRouting.matches(host, directSites(settings)) ||
-            ProxyRouting.matches(host, sessionDirectHosts)
-
-    /**
-     * For a top-level navigation, returns the proxied address to load instead, or null to load
-     * [uri] as it is.
-     */
-    fun routeTopLevel(settings: Settings, uri: String, lastUri: String?, isRedirect: Boolean): String? {
-        val prefix = prefix(settings) ?: return null
-        if (ProxyRouting.isProxied(uri, prefix)) return null
-        val host = ProxyRouting.hostOf(uri) ?: return null
-        if (host == ProxyRouting.hostOf(prefix)) return null
-        // The proxy itself redirects direct-listed sites to their real address; follow that
-        // instead of sending it back to the proxy (its list can differ from this one).
-        if (isRedirect && lastUri != null && ProxyRouting.isProxied(lastUri, prefix)) {
-            sessionDirectHosts.add(host)
-            return null
-        }
-        if (isDirectHost(settings, host)) return null
-        return ProxyRouting.wrap(uri, prefix)
-    }
-
-    /** The other route for the page currently shown at [url]. */
-    fun switchForPage(settings: Settings, url: String?): Switch? {
+    /** The other route for [url]: proxied addresses switch to direct, web addresses to the proxy. */
+    fun switchFor(settings: Settings, url: String?): Switch? {
         val prefix = prefix(settings) ?: return null
         if (url == null) return null
         ProxyRouting.unwrap(url, prefix)?.let { return Switch(it, direct = true) }
+        val host = ProxyRouting.hostOf(url) ?: return null
+        if (ProxyRouting.isLocalHost(host) || host == ProxyRouting.hostOf(prefix)) return null
         return ProxyRouting.wrap(url, prefix)?.let { Switch(it, direct = false) }
-    }
-
-    /** The other route for a link: links to non-direct sites open through the proxy by default. */
-    fun switchForLink(settings: Settings, link: String): Switch? {
-        val prefix = prefix(settings) ?: return null
-        ProxyRouting.unwrap(link, prefix)?.let { return Switch(it, direct = true) }
-        val host = ProxyRouting.hostOf(link) ?: return null
-        if (host == ProxyRouting.hostOf(prefix)) return null
-        return if (isDirectHost(settings, host)) {
-            ProxyRouting.wrap(link, prefix)?.let { Switch(it, direct = false) }
-        } else {
-            Switch(link, direct = true)
-        }
-    }
-
-    /** Remembers the choice so the interceptor does not send a direct address back to the proxy. */
-    fun remember(switch: Switch) {
-        val host = ProxyRouting.hostOf(switch.url) ?: return
-        if (switch.direct) sessionDirectHosts.add(host) else sessionDirectHosts.remove(host)
     }
 
     /**
@@ -104,21 +60,13 @@ object GoxProxy {
      * one (same private mode) and returns true if it did.
      */
     fun onLoadError(context: Context, tabId: String?, private: Boolean, errorType: ErrorType, uri: String?): Boolean {
-        if (tabId == null || uri == null || errorType !in FALLBACK_ERRORS) return false
-        val settings = context.components.settings
-        val prefix = prefix(settings) ?: return false
-        val switch =
-            ProxyRouting.unwrap(uri, prefix)?.let { Switch(it, direct = true) }
-                ?: ProxyRouting.wrap(uri, prefix)?.let { Switch(it, direct = false) }
-                ?: return false
-        val host = ProxyRouting.hostOf(switch.url) ?: return false
-        if (ProxyRouting.isLocalHost(host) || host == ProxyRouting.hostOf(prefix)) return false
+        if (tabId == null || errorType !in FALLBACK_ERRORS) return false
+        val switch = switchFor(context.components.settings, uri) ?: return false
 
         val now = SystemClock.elapsedRealtime()
         recentFallbacks.entries.removeAll { now - it.value > FALLBACK_DEDUPE_MS }
         if (recentFallbacks.putIfAbsent(switch.url, now) != null) return false
 
-        remember(switch)
         val appContext = context.applicationContext
         Handler(Looper.getMainLooper()).post {
             appContext.components.useCases.tabsUseCases.addTab(
