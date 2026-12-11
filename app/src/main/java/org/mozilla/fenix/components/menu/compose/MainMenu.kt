@@ -92,6 +92,7 @@ import org.mozilla.fenix.theme.FirefoxTheme
  * @param isDownloadHighlighted `true` if the downloads menu item should be visually highlighted.
  * @param webExtensionMenuCount The number of web extensions.
  * @param showIPProtection Whether to show the IP Protection menu item.
+ * @param showPasswords Whether to show the passwords menu item.
  * @param ipProtectionMenuState The current [IPProtectionMenuState] for the IP protection item.
  * @param onMoreMenuClick Invoked when the user clicks on the more menu item.
  * @param onCustomizeReaderViewMenuClick Invoked when the user clicks on the Customize Reader View button.
@@ -118,6 +119,8 @@ import org.mozilla.fenix.theme.FirefoxTheme
  * @param onIPProtectionNavigate Invoked when the user taps the chevron to open IP Protection settings.
  * @param onShareButtonClick Invoked when the user clicks on the share button.
  * @param extensionsMenuItemDescription The label of extensions menu item description.
+ * @param pendingExtensionUpdatesDescription Shown instead of [extensionsMenuItemDescription] while an extension update
+ *   waits for review.
  * @param moreSettingsSubmenu The content of more menu item.
  * @param extensionSubmenu The content of extensions menu item to avoid configuration during animation.
  */
@@ -147,6 +150,7 @@ fun MainMenu(
     isDownloadHighlighted: Boolean,
     webExtensionMenuCount: Int,
     showIPProtection: Boolean,
+    showPasswords: Boolean,
     ipProtectionMenuState: IPProtectionMenuState,
     onMoreMenuClick: () -> Unit,
     onCustomizeReaderViewMenuClick: () -> Unit,
@@ -175,6 +179,7 @@ fun MainMenu(
     onIPProtectionNavigate: () -> Unit,
     onShareButtonClick: () -> Unit,
     extensionsMenuItemDescription: String?,
+    pendingExtensionUpdatesDescription: String? = null,
     moreSettingsSubmenu: @Composable () -> Unit,
     extensionSubmenu: @Composable () -> Unit,
 ) {
@@ -278,6 +283,7 @@ fun MainMenu(
                     isAllWebExtensionsDisabled = isAllWebExtensionsDisabled,
                     webExtensionMenuCount = webExtensionMenuCount,
                     extensionsMenuItemDescription = extensionsMenuItemDescription,
+                    pendingExtensionUpdatesDescription = pendingExtensionUpdatesDescription,
                     onExtensionsMenuClick = onExtensionsMenuClick,
                     extensionSubmenu = extensionSubmenu,
                 )
@@ -302,6 +308,7 @@ fun MainMenu(
                 onFindInPageMenuClick = onFindInPageMenuClick,
                 onMoreMenuClick = onMoreMenuClick,
                 extensionsMenuItemDescription = extensionsMenuItemDescription,
+                pendingExtensionUpdatesDescription = pendingExtensionUpdatesDescription,
                 moreSettingsSubmenu = moreSettingsSubmenu,
                 extensionSubmenu = extensionSubmenu,
             )
@@ -309,6 +316,7 @@ fun MainMenu(
 
         LibraryMenuGroup(
             isDownloadHighlighted = isDownloadHighlighted,
+            showPasswords = showPasswords,
             onBookmarksMenuClick = onBookmarksMenuClick,
             onHistoryMenuClick = onHistoryMenuClick,
             onDownloadsMenuClick = onDownloadsMenuClick,
@@ -378,6 +386,7 @@ private fun ToolsAndActionsMenuGroup(
     onFindInPageMenuClick: () -> Unit,
     onMoreMenuClick: () -> Unit,
     extensionsMenuItemDescription: String?,
+    pendingExtensionUpdatesDescription: String?,
     moreSettingsSubmenu: @Composable () -> Unit,
     extensionSubmenu: @Composable () -> Unit,
 ) {
@@ -448,6 +457,7 @@ private fun ToolsAndActionsMenuGroup(
             isAllWebExtensionsDisabled = isAllWebExtensionsDisabled,
             webExtensionMenuCount = webExtensionMenuCount,
             extensionsMenuItemDescription = extensionsMenuItemDescription,
+            pendingExtensionUpdatesDescription = pendingExtensionUpdatesDescription,
             onExtensionsMenuClick = onExtensionsMenuClick,
             extensionSubmenu = extensionSubmenu,
         )
@@ -505,6 +515,7 @@ private fun MoreMenuButtonGroup(
 @Composable
 @Suppress("LongMethod")
 private fun LibraryMenuGroup(
+    showPasswords: Boolean,
     isDownloadHighlighted: Boolean = false,
     onBookmarksMenuClick: () -> Unit,
     onHistoryMenuClick: () -> Unit,
@@ -531,7 +542,7 @@ private fun LibraryMenuGroup(
             this.collectionInfo =
                 CollectionInfo(
                     rowCount = 1,
-                    columnCount = 5,
+                    columnCount = if (showPasswords) 5 else 4,
                 )
         },
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -569,16 +580,18 @@ private fun LibraryMenuGroup(
             onClick = onDownloadsMenuClick,
         )
 
-        Spacer(Modifier.width(spacerWidth))
+        if (showPasswords) {
+            Spacer(Modifier.width(spacerWidth))
 
-        LibraryMenuItem(
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-            iconRes = iconsR.drawable.mozac_ic_login_24,
-            labelRes = R.string.browser_menu_passwords,
-            shape = middleShape,
-            index = 3,
-            onClick = onPasswordsMenuClick,
-        )
+            LibraryMenuItem(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                iconRes = iconsR.drawable.mozac_ic_login_24,
+                labelRes = R.string.browser_menu_passwords,
+                shape = middleShape,
+                index = 3,
+                onClick = onPasswordsMenuClick,
+            )
+        }
 
         Spacer(Modifier.width(spacerWidth))
 
@@ -587,7 +600,7 @@ private fun LibraryMenuGroup(
             iconRes = iconsR.drawable.mozac_ic_globe_24,
             labelRes = R.string.browser_menu_dns_short,
             shape = rightShape,
-            index = 4,
+            index = if (showPasswords) 4 else 3,
             onClick = onDnsOverHttpsClick,
         )
     }
@@ -607,6 +620,7 @@ internal fun Addons(
     onManageExtensionsMenuClick: () -> Unit,
     onDiscoverMoreExtensionsMenuClick: () -> Unit,
     onWebExtensionMenuItemClick: () -> Unit,
+    pendingExtensionUpdateIds: Set<String> = emptySet(),
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (accessPoint == MenuAccessPoint.Home && availableAddons.isNotEmpty()) {
@@ -625,6 +639,7 @@ internal fun Addons(
                 webExtensionMenuItems = webExtensionMenuItems,
                 onWebExtensionMenuItemClick = onWebExtensionMenuItemClick,
                 onWebExtensionMenuItemSettingsClick = onAddonSettingsClick,
+                pendingExtensionUpdateIds = pendingExtensionUpdateIds,
             )
         } else if (recommendedAddons.isNotEmpty()) {
             AddonsMenuItems(
@@ -751,6 +766,7 @@ private fun MenuDialogPreview(@PreviewParameter(PreviewThemeProvider::class) the
                 isDownloadHighlighted = true,
                 webExtensionMenuCount = 1,
                 showIPProtection = true,
+                showPasswords = true,
                 ipProtectionMenuState = IPProtectionMenuState(),
                 onMoreMenuClick = {},
                 onCustomizeReaderViewMenuClick = {},
@@ -838,6 +854,7 @@ private fun MenuDialogPrivatePreview(
                 onStopButtonClick = {},
                 onShareButtonClick = {},
                 showIPProtection = false,
+                showPasswords = true,
                 ipProtectionMenuState = IPProtectionMenuState(),
                 onIPProtectionClick = {},
                 onIPProtectionNavigate = {},

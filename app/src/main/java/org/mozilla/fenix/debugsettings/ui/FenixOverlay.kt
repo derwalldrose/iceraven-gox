@@ -33,10 +33,14 @@ import mozilla.components.feature.ipprotection.store.IPProtectionStore
 import mozilla.components.feature.listentopage.ListenState
 import mozilla.components.feature.listentopage.ListenStore
 import mozilla.components.feature.listentopage.listenReducer
+import mozilla.components.feature.tabgroups.storage.data.TabGroup
+import mozilla.components.feature.tabgroups.storage.data.TabGroupData
+import mozilla.components.feature.tabgroups.storage.repository.TabGroupRepository
 import mozilla.telemetry.glean.Glean
 import org.mozilla.fenix.R
-import org.mozilla.fenix.components.ClientUUID
+import org.mozilla.fenix.components.ClientUuid
 import org.mozilla.fenix.components.components
+import org.mozilla.fenix.components.listentopage.ListenDebugController
 import org.mozilla.fenix.debugsettings.addresses.AddressesDebugRegionRepository
 import org.mozilla.fenix.debugsettings.addresses.AddressesTools
 import org.mozilla.fenix.debugsettings.addresses.FakeAddressesDebugRegionRepository
@@ -50,7 +54,7 @@ import org.mozilla.fenix.debugsettings.gleandebugtools.DefaultGleanDebugToolsSto
 import org.mozilla.fenix.debugsettings.gleandebugtools.GleanDebugToolsMiddleware
 import org.mozilla.fenix.debugsettings.gleandebugtools.GleanDebugToolsState
 import org.mozilla.fenix.debugsettings.gleandebugtools.GleanDebugToolsStore
-import org.mozilla.fenix.debugsettings.integrity.FakeClientUUID
+import org.mozilla.fenix.debugsettings.integrity.FakeClientUuid
 import org.mozilla.fenix.debugsettings.listentopage.ListenToPageTools
 import org.mozilla.fenix.debugsettings.logins.FakeLoginsStorage
 import org.mozilla.fenix.debugsettings.logins.LoginsTools
@@ -62,9 +66,6 @@ import org.mozilla.fenix.debugsettings.store.DebugDrawerTelemetryMiddleware
 import org.mozilla.fenix.debugsettings.store.DrawerStatus
 import org.mozilla.fenix.debugsettings.tabs.TabGroupTools
 import org.mozilla.fenix.ext.components
-import org.mozilla.fenix.tabgroups.storage.data.TabGroup
-import org.mozilla.fenix.tabgroups.storage.data.TabGroupData
-import org.mozilla.fenix.tabgroups.storage.repository.TabGroupRepository
 import org.mozilla.fenix.theme.DefaultThemeProvider
 import org.mozilla.fenix.theme.FirefoxTheme
 
@@ -76,6 +77,7 @@ import org.mozilla.fenix.theme.FirefoxTheme
  * @param inactiveTabsEnabled Whether the inactive tabs feature is enabled.
  * @param tabGroupRepository [TabGroupRepository] used to access and modify tab groups for [TabGroupTools].
  * @param listenStore Store for [ListenToPageTools]
+ * @param listenDebugController Failures [ListenToPageTools] can force on listen to page.
  */
 @Composable
 fun FenixOverlay(
@@ -84,6 +86,7 @@ fun FenixOverlay(
     inactiveTabsEnabled: Boolean,
     tabGroupRepository: TabGroupRepository,
     listenStore: ListenStore,
+    listenDebugController: ListenDebugController,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -144,6 +147,7 @@ fun FenixOverlay(
         tabGroupRepository = tabGroupRepository,
         lazyIPProtectionStore = remember { lazy { context.components.ipProtection.store } },
         listenStore = listenStore,
+        listenDebugController = listenDebugController,
     )
 }
 
@@ -162,6 +166,7 @@ fun FenixOverlay(
  * @param inactiveTabsEnabled Whether the inactive tabs feature is enabled.
  * @param lazyIPProtectionStore [IPProtectionStore] used by the IP protection location debug tools.
  * @param listenStore Store for [ListenToPageTools]
+ * @param listenDebugController Failures [ListenToPageTools] can force on listen to page.
  */
 @Suppress("LongParameterList")
 @Composable
@@ -172,12 +177,13 @@ private fun FenixOverlay(
     loginsStorage: LoginsStorage,
     addressesDebugRegionRepository: AddressesDebugRegionRepository,
     creditCardsAddressesStorage: CreditCardsAddressesStorage,
-    clientUUID: ClientUUID,
+    clientUUID: ClientUuid,
     integrityClient: IntegrityClient,
     tabGroupRepository: TabGroupRepository,
     inactiveTabsEnabled: Boolean,
     lazyIPProtectionStore: Lazy<IPProtectionStore>,
     listenStore: ListenStore,
+    listenDebugController: ListenDebugController,
 ) {
     val navController = rememberNavController()
     val coroutineScope = rememberCoroutineScope()
@@ -214,6 +220,7 @@ private fun FenixOverlay(
             tabGroupRepository = tabGroupRepository,
             lazyIPProtectionStore = lazyIPProtectionStore,
             listenStore = listenStore,
+            listenDebugController = listenDebugController,
         )
     }
     val drawerStatus by remember {
@@ -250,7 +257,7 @@ private fun FenixOverlayPreview() {
             override val tabGroupDataFlow: Flow<TabGroupData>
                 get() = flowOf()
 
-            override suspend fun createTabGroupWithTabs(tabGroup: TabGroup, tabIds: List<String>) {}
+            override suspend fun createTabGroupWithTabs(tabGroup: TabGroup) {}
 
             override suspend fun closeTabGroup(tabGroupId: String) {}
 
@@ -305,10 +312,11 @@ private fun FenixOverlayPreview() {
         loginsStorage = FakeLoginsStorage(),
         addressesDebugRegionRepository = FakeAddressesDebugRegionRepository(),
         creditCardsAddressesStorage = FakeCreditCardsAddressesStorage(),
-        clientUUID = FakeClientUUID(),
+        clientUUID = FakeClientUuid(),
         integrityClient = IntegrityClient.testSuccess,
         tabGroupRepository = mockTabGroupRepository,
         lazyIPProtectionStore = lazy { IPProtectionStore() },
         listenStore = ListenStore(ListenState(), ::listenReducer),
+        listenDebugController = ListenDebugController(),
     )
 }

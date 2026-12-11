@@ -6,8 +6,10 @@ package org.mozilla.fenix
 
 import android.app.ActivityManager
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Build.VERSION.SDK_INT
 import android.os.StrictMode
@@ -19,7 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
-import androidx.core.net.toUri
+import androidx.core.os.UserManagerCompat
 import androidx.emoji2.text.DefaultEmojiCompatConfig
 import androidx.emoji2.text.EmojiCompat
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -54,17 +56,15 @@ import mozilla.components.concept.base.crash.Breadcrumb
 import mozilla.components.concept.engine.webextension.WebExtension
 import mozilla.components.concept.engine.webextension.isUnsupported
 import mozilla.components.concept.push.PushProcessor
-import mozilla.components.concept.storage.FrecencyThresholdOption
 import mozilla.components.feature.addons.migration.DefaultSupportedAddonsChecker
 import mozilla.components.feature.addons.update.GlobalAddonDependencyProvider
 import mozilla.components.feature.autofill.AutofillUseCases
+import mozilla.components.feature.automotive.isAndroidAutomotiveAvailable
 import mozilla.components.feature.fxsuggest.GlobalFxSuggestDependencyProvider
 import mozilla.components.feature.search.ext.buildSearchUrl
 import mozilla.components.feature.search.ext.waitForSelectedOrDefaultSearchEngine
 import mozilla.components.feature.summarize.settings.SummarizationSettings
 import mozilla.components.feature.syncedtabs.commands.GlobalSyncedTabsCommandsProvider
-import mozilla.components.feature.top.sites.TopSitesFrecencyConfig
-import mozilla.components.feature.top.sites.TopSitesProviderConfig
 import mozilla.components.lib.crash.CrashReporter
 import mozilla.components.service.fxa.manager.SyncEnginesStorage
 import mozilla.components.service.sync.autofill.GlobalAutofillDependencyProvider
@@ -72,6 +72,8 @@ import mozilla.components.service.sync.logins.GlobalLoginsDependencyProvider
 import mozilla.components.service.sync.logins.LoginsApiException
 import mozilla.components.support.AppServicesInitializer
 import mozilla.components.support.AppServicesInitializer.Config as AppServicesConfig
+import mozilla.components.support.base.android.DefaultPowerManagerInfoProvider
+import mozilla.components.support.base.android.PowerManagerInfoProvider
 import mozilla.components.support.base.ext.areNotificationsEnabledSafe
 import mozilla.components.support.base.ext.isNotificationChannelEnabled
 import mozilla.components.support.base.facts.register
@@ -100,12 +102,14 @@ import org.mozilla.fenix.GleanMetrics.GenaiAiControls
 import org.mozilla.fenix.GleanMetrics.Logins
 import org.mozilla.fenix.GleanMetrics.Metrics
 import org.mozilla.fenix.GleanMetrics.PerfStartup
+import org.mozilla.fenix.GleanMetrics.PowerSavingMode
 import org.mozilla.fenix.GleanMetrics.Preferences
 import org.mozilla.fenix.GleanMetrics.SearchDefaultEngine
 import org.mozilla.fenix.GleanMetrics.SearchDefaultEngineForPrivate
 import org.mozilla.fenix.GleanMetrics.TabStrip
 import org.mozilla.fenix.GleanMetrics.TermsOfUse
 import org.mozilla.fenix.GleanMetrics.UserAiSummarize
+import org.mozilla.fenix.autofill.AutofillService
 import org.mozilla.fenix.components.Components
 import org.mozilla.fenix.components.Core
 import org.mozilla.fenix.components.appstate.AppAction
@@ -115,16 +119,16 @@ import org.mozilla.fenix.components.startMetricsIfEnabled
 import org.mozilla.fenix.experiments.maybeFetchExperiments
 import org.mozilla.fenix.ext.application
 import org.mozilla.fenix.ext.components
-import org.mozilla.fenix.ext.containsQueryParameters
 import org.mozilla.fenix.ext.isCustomEngine
 import org.mozilla.fenix.ext.isKnownSearchDomain
 import org.mozilla.fenix.home.collections.migration.CollectionsToTabGroupsMigrationWorker
-import org.mozilla.fenix.home.topsites.TopSitesConfigConstants.TOP_SITES_PROVIDER_LIMIT
-import org.mozilla.fenix.home.topsites.TopSitesConfigConstants.TOP_SITES_PROVIDER_MAX_THRESHOLD
+import org.mozilla.fenix.home.topsites.getTopSitesConfig
+import org.mozilla.fenix.lifecycle.PowerSaveModeFeature
 import org.mozilla.fenix.lifecycle.StoreLifecycleObserver
 import org.mozilla.fenix.lifecycle.VisibilityLifecycleObserver
 import org.mozilla.fenix.nimbus.FxNimbus
 import org.mozilla.fenix.onboarding.MARKETING_CHANNEL_ID
+import org.mozilla.fenix.onboarding.reconcileOnboardingCompletionState
 import org.mozilla.fenix.perf.ApplicationExitInfoMetrics
 import org.mozilla.fenix.perf.MarkersActivityLifecycleCallbacks
 import org.mozilla.fenix.perf.ProfilerMarkerFactProcessor
@@ -143,6 +147,8 @@ import org.mozilla.fenix.theme.ThemeProvider
 import org.mozilla.fenix.utils.Settings
 import org.mozilla.fenix.utils.isLargeScreenSize
 import org.mozilla.fenix.wallpapers.Wallpaper
+import org.mozilla.fenix.widget.SearchWidgets
+import org.mozilla.fenix.widget.glance.SearchBarWidgetPreviews
 
 private const val RAM_THRESHOLD_MEGABYTES = 1024
 private const val BYTES_TO_MEGABYTES_CONVERSION = 1024.0 * 1024.0
@@ -393,6 +399,8 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
         restoreDownloads()
         restoreMessaging()
 
+        maybeReconcileOnboardingCompletionState()
+
         // [IMPORTANT] Don't progress further until application-services is actually ready to go.
         // This makes it easier to reason about behaviour and avoids issues in the Rust code.
         runBlockingIncrement { megazordDeferred.await() }
@@ -446,6 +454,11 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
                     browserStore = components.core.store,
                 ),
                 VisibilityLifecycleObserver(),
+                PowerSaveModeFeature(
+                    context = applicationContext,
+                    appStore = components.appStore,
+                    settings = components.settings,
+                ),
             )
 
         components.analytics.metricsStorage.tryRegisterAsUsageRecorder(this)
@@ -453,6 +466,8 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
         CoroutineScope(IO).launch {
             components.useCases.wallpaperUseCases.fetchCurrentWallpaperUseCase.invoke()
         }
+
+        components.tabDataCoordinator.initialize()
     }
 
     private fun restoreBrowserState() = applicationScope.launch {
@@ -480,6 +495,7 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
         // We init these items in the visual completeness queue to avoid them initing in the critical
         // startup path, before the UI finishes drawing (i.e. visual completeness).
         queueInitStorageAndServices(queue)
+        queueMenuCustomizationWarmUp(queue)
         queueMetrics(queue)
         queueEngineWarmup(queue)
         queueIncrementNumberOfAppLaunches(queue)
@@ -488,6 +504,8 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
         queueIntegrityClientWarmUp(queue)
         queueNimbusFetchInForeground(queue)
         queueDownloadWallpapers(queue)
+        queueUpdateAutofillServiceState(queue)
+        queuePublishSearchBarWidgetPreviews(queue)
 
         if (components.settings.enableFxSuggest) {
             queueSuggestIngest(queue)
@@ -518,24 +536,12 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
                     // database call is not expensive. However, the additional context
                     // switches delay rendering top sites when the cache is empty, which
                     // we can prevent with this.
+                    val topSitesConfig =
+                        getTopSitesConfig(settings = components.settings, store = components.core.store).invoke()
                     components.core.topSitesStorage.getTopSites(
-                        totalSites = components.settings.topSitesMaxLimit,
-                        frecencyConfig =
-                            if (FxNimbus.features.homepageHideFrecentTopSites.value().enabled) {
-                                null
-                            } else {
-                                TopSitesFrecencyConfig(
-                                    frecencyTresholdOption = FrecencyThresholdOption.SKIP_ONE_TIME_PAGES
-                                ) {
-                                    !it.url.toUri().containsQueryParameters(components.settings.frecencyFilterQuery)
-                                }
-                            },
-                        providerConfig =
-                            TopSitesProviderConfig(
-                                showProviderTopSites = components.settings.showContileFeature,
-                                limit = TOP_SITES_PROVIDER_LIMIT,
-                                maxThreshold = TOP_SITES_PROVIDER_MAX_THRESHOLD,
-                            ),
+                        targetSitesCount = topSitesConfig.targetSitesCount,
+                        frecencyConfig = topSitesConfig.frecencyConfig,
+                        providerConfig = topSitesConfig.providerConfig,
                     )
 
                     // This service uses `historyStorage`, and so we can only touch it when we know
@@ -608,6 +614,20 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
             }
         }
 
+    private fun queueUpdateAutofillServiceState(queue: RunWhenReadyQueue) =
+        runOnVisualCompleteness(queue) {
+            applicationScope.launch(ioDispatcher) {
+                updateAutofillServiceState()
+            }
+        }
+
+    private fun queuePublishSearchBarWidgetPreviews(queue: RunWhenReadyQueue) =
+        runOnVisualCompleteness(queue) {
+            applicationScope.launch(ioDispatcher) {
+                SearchBarWidgetPreviews.publishIfNeeded(this@FenixApplication)
+            }
+        }
+
     private fun queueStorageMaintenance(queue: RunWhenReadyQueue) =
         runOnVisualCompleteness(queue) {
             // Make sure GlobalPlacesDependencyProvider.initialize(components.core.historyStorage)
@@ -663,6 +683,13 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
             }
         }
 
+    private fun queueMenuCustomizationWarmUp(queue: RunWhenReadyQueue) =
+        runOnVisualCompleteness(queue) {
+            if (components.settings.isMenuCustomizationScreenEnabled) {
+                components.menuCustomizationRepository.warmUp()
+            }
+        }
+
     /**
      * Sets up LeakCanary based on different build variant implementations.
      *
@@ -704,8 +731,27 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
     }
 
     private fun maybeSetupIPProtection() {
-        components.ipProtection.feature.initialize()
-        components.ipProtection.storageSynchronizer.initialize()
+        components.ipProtection.initialize()
+    }
+
+    /**
+     * Registers or unregisters [AutofillService] so the application is only offered as an Android autofill service on
+     * devices where autofill is supported. The component enabled state is persisted by the system across application
+     * updates, so it has to be restored when autofill becomes supported again. Third party autofill services are
+     * unaffected.
+     */
+    private fun updateAutofillServiceState() {
+        val service = ComponentName(this, AutofillService::class.java)
+        val state =
+            if (components.settings.isAutofillSupported) {
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+
+        if (packageManager.getComponentEnabledSetting(service) != state) {
+            packageManager.setComponentEnabledSetting(service, state, PackageManager.DONT_KILL_APP)
+        }
     }
 
     private fun setupCrashReporting(): CrashReporter {
@@ -759,6 +805,26 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
     internal fun restoreMessaging() {
         if (components.settings.isExperimentationEnabled) {
             components.appStore.dispatch(AppAction.MessagingAction.Restore)
+        }
+    }
+
+    /**
+     * Reconciles onboarding completion state for users who have already completed initial onboarding.
+     *
+     * The userHasBeenOnboarded check remains outside [reconcileOnboardingCompletionState] for now. Follow-up work will
+     * consolidate onboarding-completion checks into a single API.
+     *
+     * This must run on the main thread to preserve deterministic ordering. Dispatching it to `ioDispatcher` could race
+     * with timestamp reads and writes performed by `ContinuousOnboardingFeature` and the review prompt's
+     * `continuousOnboardingInProgress` gate. See
+     * [the Phabricator discussion](https://phabricator.services.mozilla.com/D326554#inline-1746839) for details.
+     */
+    fun maybeReconcileOnboardingCompletionState() {
+        if (
+            components.settings.migrateOnboardingStateFeatureEnabled &&
+                components.fenixOnboarding.userHasBeenOnboarded()
+        ) {
+            components.settings.reconcileOnboardingCompletionState()
         }
     }
 
@@ -926,6 +992,8 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
                 settings,
             ),
         mozillaProductDetector: MozillaProductDetector = MozillaProductDetector,
+        powerManagerInfoProvider: PowerManagerInfoProvider = DefaultPowerManagerInfoProvider(applicationContext),
+        isAutomotiveDevice: Boolean = applicationContext.isAndroidAutomotiveAvailable(),
     ) {
         setPreferenceMetrics(settings, dohSettingsProvider)
         with(Metrics) {
@@ -949,6 +1017,7 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
             adjustNetwork.set(settings.adjustNetwork)
 
             settings.migrateSearchWidgetInstalledPrefIfNeeded()
+            SearchWidgets.syncInstalledState(applicationContext, settings)
             searchWidgetInstalled.set(settings.searchWidgetInstalled)
 
             val openTabsCount = settings.openTabsCount
@@ -1009,7 +1078,10 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
             deviceTotalRam.set(deviceTotalRAM)
 
             isLargeDevice.set(isLargeScreenSize())
+            isAndroidAutomotive.set(isAutomotiveDevice)
         }
+
+        PowerSavingMode.activeAtStartup.set(powerManagerInfoProvider.isPowerSaveMode())
 
         with(AndroidAutofill) {
             val autofillUseCases = AutofillUseCases()
@@ -1271,6 +1343,11 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
         get() =
             Builder()
                 .setMinimumLoggingLevel(INFO)
+                .setInitializationExceptionHandler { throwable ->
+                    if (UserManagerCompat.isUserUnlocked(this)) {
+                        throw throwable
+                    }
+                }
                 .setWorkerFactory(
                     DelegatingWorkerFactory().apply {
                         addFactory(
@@ -1313,6 +1390,8 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
      * @param dispatcher The [CoroutineDispatcher] on which the initialization will occur. Defaults to [ioDispatcher].
      */
     private suspend fun initializeEmojiCompat(dispatcher: CoroutineDispatcher = ioDispatcher) {
+        if (SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+
         withContext(dispatcher) {
             // If the device has no compatible provider (e.g. no Play Services), config will be null.
             val config = DefaultEmojiCompatConfig.create(applicationContext) ?: return@withContext

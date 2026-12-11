@@ -27,6 +27,7 @@ import mozilla.components.concept.fetch.MutableHeaders
 import mozilla.components.concept.fetch.Request
 import mozilla.components.concept.fetch.Response
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -170,7 +171,7 @@ class LensImageUploaderTest {
     }
 
     @Test
-    fun `GIVEN an image WHEN upload THEN posts to the upload endpoint with ep fntpubb`() = runTest {
+    fun `GIVEN an image WHEN uploadImage THEN posts to the upload endpoint with ep fntpubb`() = runTest {
         val requestSlot = slot<Request>()
         val client = mockk<Client>()
         every { client.fetch(capture(requestSlot)) } answers
@@ -182,14 +183,9 @@ class LensImageUploaderTest {
                     body = Response.Body(ByteArrayInputStream(ByteArray(0))),
                 )
             }
-        val uploader =
-            LensImageUploader(
-                context = metricsContext(jpegBytes = encodeJpeg(width = 80, height = 40)),
-                client = client,
-                userAgent = "test",
-            )
+        val uploader = LensImageUploader(context = metricsContext(), client = client, userAgent = "test")
 
-        uploader.upload(mockk(), isPrivate = false)
+        uploader.uploadImage(Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888), isPrivate = false)
 
         val request = requestSlot.captured
         assertTrue(request.url.startsWith("${LensImageUploader.UPLOAD_ENDPOINT}?"))
@@ -199,29 +195,27 @@ class LensImageUploaderTest {
     }
 
     @Test
-    fun `GIVEN a private upload WHEN upload THEN the request runs in the private context`() = runTest {
-        val requestSlot = slot<Request>()
-        val client = mockk<Client>()
-        every { client.fetch(capture(requestSlot)) } answers
-            {
-                Response(
-                    url = "https://lens.google.com/search?results",
-                    status = 200,
-                    headers = MutableHeaders(),
-                    body = Response.Body(ByteArrayInputStream(ByteArray(0))),
-                )
-            }
-        val uploader =
-            LensImageUploader(
-                context = metricsContext(jpegBytes = encodeJpeg(width = 80, height = 40)),
-                client = client,
-                userAgent = "test",
-            )
+    fun `GIVEN a decoded image WHEN uploadImage THEN it runs in the requested cookie context and leaves the bitmap usable`() =
+        runTest {
+            val requestSlot = slot<Request>()
+            val client = mockk<Client>()
+            every { client.fetch(capture(requestSlot)) } answers
+                {
+                    Response(
+                        url = "https://lens.google.com/search?results",
+                        status = 200,
+                        headers = MutableHeaders(),
+                        body = Response.Body(ByteArrayInputStream(ByteArray(0))),
+                    )
+                }
+            val uploader = LensImageUploader(context = metricsContext(), client = client, userAgent = "test")
+            val bitmap = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
 
-        uploader.upload(mockk(), isPrivate = true)
+            uploader.uploadImage(bitmap, isPrivate = true)
 
-        assertEquals(true, requestSlot.captured.private)
-    }
+            assertEquals(true, requestSlot.captured.private)
+            assertFalse(bitmap.isRecycled)
+        }
 
     @Test
     fun `GIVEN a private uploadFromUrl WHEN fetching the image THEN the request runs in the private context`() {

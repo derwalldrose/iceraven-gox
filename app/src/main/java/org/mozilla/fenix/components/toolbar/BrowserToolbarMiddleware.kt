@@ -6,6 +6,7 @@ package org.mozilla.fenix.components.toolbar
 
 import android.content.Context
 import android.os.Build
+import android.text.TextUtils
 import androidx.annotation.VisibleForTesting
 import androidx.navigation.NavController
 import kotlinx.coroutines.CoroutineDispatcher
@@ -70,6 +71,8 @@ import mozilla.components.feature.ipprotection.store.IPProtectionAction
 import mozilla.components.feature.ipprotection.store.IPProtectionStore
 import mozilla.components.feature.ipprotection.store.state.Authorized
 import mozilla.components.feature.ipprotection.store.state.ProxyActivation
+import mozilla.components.feature.listentopage.settings.ListenSettings
+import mozilla.components.feature.listentopage.settings.shouldShow
 import mozilla.components.feature.session.SessionUseCases
 import mozilla.components.feature.session.TrackingProtectionUseCases
 import mozilla.components.feature.summarize.R as summariesR
@@ -115,6 +118,7 @@ import org.mozilla.fenix.components.appstate.SupportedMenuNotifications.NotDefau
 import org.mozilla.fenix.components.appstate.snackbar.SnackbarState
 import org.mozilla.fenix.components.menu.MenuAccessPoint
 import org.mozilla.fenix.components.metrics.MetricsUtils
+import org.mozilla.fenix.components.metrics.toSearchAccessPoint
 import org.mozilla.fenix.components.share.ShareSource
 import org.mozilla.fenix.components.toolbar.BrowserToolbarTestTags.SITE_INFO_INSECURE_CONNECTION
 import org.mozilla.fenix.components.toolbar.BrowserToolbarTestTags.SITE_INFO_LOCAL_FILE
@@ -251,6 +255,7 @@ internal object BrowserToolbarTestTags {
  * @param settings [Settings] for accessing user preferences.
  * @param summarizationFeatureSettings Web content summarization settings.
  * @param translationsFeatureSettings Web content translations availability status.
+ * @param listenSettings Listen to Page availability status.
  * @param navController [NavController] to use for navigating to other in-app destinations.
  * @param summarizationNavigator [SummarizationNavigator] used to navigate to the summarization screen.
  * @param browsingModeManager [BrowsingModeManager] for querying the current browsing mode.
@@ -280,6 +285,7 @@ class BrowserToolbarMiddleware(
     private val settings: Settings,
     private val summarizationFeatureSettings: SummarizationFeatureDiscoveryConfiguration,
     private val translationsFeatureSettings: TranslationsEnabledSettings,
+    private val listenSettings: ListenSettings,
     private val navController: NavController,
     private val summarizationNavigator: SummarizationNavigator,
     private val browsingModeManager: BrowsingModeManager,
@@ -328,6 +334,8 @@ class BrowserToolbarMiddleware(
                 observePageSecurityUpdates(store)
                 observePermissionHighlightsUpdates(store)
                 observeIPProtectionUpdates(store)
+                observeTabReloadCoverUpdates(store)
+                observeListenToPageUpdates(store)
             }
 
             is StartPageActions.SiteInfoClicked -> {
@@ -336,14 +344,23 @@ class BrowserToolbarMiddleware(
             }
 
             is StartPageActions.ProxyActivationAnimationFinished -> {
-                ipProtectionStore.dispatch(IPProtectionAction.ProxyActivationShown)
+                ipProtectionStore.dispatch(IPProtectionAction.ActivationAction.ProxyActivationShown)
                 next(action)
             }
 
             is MenuClicked -> {
                 navController.nav(
                     R.id.browserFragment,
-                    BrowserFragmentDirections.actionGlobalMenuDialogFragment(accesspoint = MenuAccessPoint.Browser),
+                    when (settings.isMenuCustomizationEnabled) {
+                        true ->
+                            BrowserFragmentDirections.actionBrowserFragmentToMenuFragment(
+                                accessPoint = MenuAccessPoint.Browser
+                            )
+                        else ->
+                            BrowserFragmentDirections.actionGlobalMenuDialogFragment(
+                                accesspoint = MenuAccessPoint.Browser
+                            )
+                    },
                 )
 
                 next(action)
@@ -458,6 +475,7 @@ class BrowserToolbarMiddleware(
                 clipboard.extractURL()?.let {
                     val searchEngine = reconcileSelectedEngine()
                     val selectedTabId = browserStore.state.selectedTabId ?: return
+                    val searchAccessPoint = MetricsUtils.Source.ACTION
                     if (it.isUrl() || searchEngine == null) {
                         browserStore.dispatch(
                             ContentAction.UpdateSearchTermsAction(
@@ -473,7 +491,6 @@ class BrowserToolbarMiddleware(
                                 it,
                             )
                         )
-                        val searchAccessPoint = MetricsUtils.Source.ACTION
                         MetricsUtils.recordSearchMetrics(
                             engine = searchEngine,
                             isDefault = true,
@@ -487,6 +504,7 @@ class BrowserToolbarMiddleware(
                         newTab = false,
                         searchEngine = searchEngine,
                         private = browsingModeManager.mode == Private,
+                        accessPoint = searchAccessPoint.toSearchAccessPoint(),
                     )
                 }
                     ?: run {
@@ -1057,7 +1075,7 @@ class BrowserToolbarMiddleware(
             }
         val searchTerms = browserStore.state.selectedTab?.content?.searchTerms ?: ""
 
-        val displayUrl = url?.let { originalUrl ->
+        val baseDisplayUrl = url?.let { originalUrl ->
             if (originalUrl.toString() == ABOUT_HOME_URL) {
                 // Default to showing the toolbar hint when the URL is ABOUT_HOME.
                 ""
@@ -1069,6 +1087,16 @@ class BrowserToolbarMiddleware(
                 originalUrl
             }
         }
+        val displayUrl =
+            if (browserScreenStore.state.isShowingTabReloadCover && !baseDisplayUrl.isNullOrEmpty()) {
+                TextUtils.concat(
+                    uiContext.getText(R.string.browser_toolbar_cached_page_indicator),
+                    " | ",
+                    baseDisplayUrl,
+                )
+            } else {
+                baseDisplayUrl
+            }
 
         store.dispatch(
             BrowserDisplayToolbarAction.PageOriginUpdated(
@@ -1109,6 +1137,26 @@ class BrowserToolbarMiddleware(
                 .collect {
                     updateStartPageActions(store)
                     updateEndPageActions(store)
+                }
+        }
+    }
+
+    private fun observeListenToPageUpdates(store: Store<BrowserToolbarState, BrowserToolbarAction>) {
+        if (!listenSettings.available) return
+        scope.launch {
+            listenSettings.enabled.collect {
+                updateStartPageActions(store)
+                updateEndPageActions(store)
+            }
+        }
+    }
+
+    private fun observeTabReloadCoverUpdates(store: Store<BrowserToolbarState, BrowserToolbarAction>) {
+        browserScreenStore.observeWhileActive {
+            distinctUntilChangedBy { it.isShowingTabReloadCover }
+                .collect {
+                    updateStartPageActions(store)
+                    updateCurrentPageOrigin(store)
                 }
         }
     }
@@ -1290,7 +1338,7 @@ class BrowserToolbarMiddleware(
 
             ToolbarAction.Menu ->
                 ActionButtonRes(
-                    drawableResId = iconsR.drawable.mozac_ic_ellipsis_vertical_24,
+                    drawableResId = iconsR.drawable.mozac_ic_more_vertical_round_24,
                     contentDescription = R.string.content_description_menu,
                     highlighted =
                         appStore.state.supportedMenuNotifications.filterNot { it == NotDefaultBrowser }.isNotEmpty(),
@@ -1301,15 +1349,27 @@ class BrowserToolbarMiddleware(
                 ActionButtonRes(
                     drawableResId =
                         if (browserScreenStore.state.readerModeStatus.isActive) {
-                            iconsR.drawable.mozac_ic_reader_view_fill_24
+                            if (listenSettings.shouldShow()) {
+                                iconsR.drawable.mozac_ic_reader_view_headphones_fill_24
+                            } else {
+                                iconsR.drawable.mozac_ic_reader_view_fill_24
+                            }
                         } else {
-                            iconsR.drawable.mozac_ic_reader_view_24
+                            if (listenSettings.shouldShow()) {
+                                iconsR.drawable.mozac_ic_reader_view_headphones_24
+                            } else {
+                                iconsR.drawable.mozac_ic_reader_view_24
+                            }
                         },
                     contentDescription =
                         if (browserScreenStore.state.readerModeStatus.isActive) {
                             R.string.browser_menu_read_close
                         } else {
-                            R.string.browser_menu_read
+                            if (listenSettings.shouldShow()) {
+                                R.string.browser_menu_read_or_listen
+                            } else {
+                                R.string.browser_menu_read
+                            }
                         },
                     state =
                         if (browserScreenStore.state.readerModeStatus.isActive) {
@@ -1358,7 +1418,16 @@ class BrowserToolbarMiddleware(
                     (browserStore.state.selectedTab?.content?.permissionHighlights?.permissionsChanged == true) ||
                         (browserStore.state.selectedTab?.trackingProtection?.ignoredOnTrackingProtection == true)
                 val selectedTab = browserStore.state.selectedTab
-                if (selectedTab?.content?.url?.isContentUrl() == true) {
+                if (browserScreenStore.state.isShowingTabReloadCover) {
+                    // Placeholder warning shield while a cached thumbnail is covering the engine view.
+                    buildSiteInfoAction(
+                        drawableResId = iconsR.drawable.mozac_ic_shield_exclamation_mark_24,
+                        contentDescription = toolbarR.string.mozac_browser_toolbar_content_description_site_info,
+                        highlighted = highlight,
+                        onClick = StartPageActions.SiteInfoClicked,
+                        testTag = SITE_INFO_INSECURE_CONNECTION,
+                    )
+                } else if (selectedTab?.content?.url?.isContentUrl() == true) {
                     ActionButtonRes(
                         drawableResId = iconsR.drawable.mozac_ic_page_portrait_24,
                         contentDescription = toolbarR.string.mozac_browser_toolbar_content_description_site_info,
