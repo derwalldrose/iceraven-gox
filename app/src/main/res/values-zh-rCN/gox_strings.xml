@@ -12,4 +12,5 @@
 <string name="gox_proxy_open_direct">直连打开</string>
 <string name="gox_proxy_fallback_proxy">直连失败，已通过代理打开</string>
 <string name="gox_proxy_fallback_direct">代理失败，已直连打开</string>
+<string name="gox_ai_chat">AI 聊天</string>
 </resources>

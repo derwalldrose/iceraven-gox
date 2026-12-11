@@ -112,4 +112,13 @@ sealed interface FenixMenuItem {
 
     /** A menu item allowing to refresh or stop loading the current page. */
     data object Refresh : FenixMenuItem
+
+    /** gox: a menu item opening the DNS over HTTPS settings. */
+    data object Dns : FenixMenuItem
+
+    /** gox: a menu item opening the AI chat. */
+    data object AiChat : FenixMenuItem
+
+    /** gox: a menu item opening the current page directly, or through the web proxy. */
+    data object ProxySwitch : FenixMenuItem
 }

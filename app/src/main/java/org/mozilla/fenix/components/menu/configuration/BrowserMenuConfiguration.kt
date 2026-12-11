@@ -20,7 +20,9 @@ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.History
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.IPProtection
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.More
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.MoveToNormalTabs
-import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.MozillaAccount
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.AiChat
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Dns
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.ProxySwitch
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.OpenInApp
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Passwords
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Print
@@ -134,6 +136,7 @@ object BrowserMenuConfiguration {
                             Bookmark,
                             FindInPage,
                             DesktopSite,
+                            ProxySwitch,
                             Extensions,
                             More(
                                 listOf(
@@ -154,12 +157,12 @@ object BrowserMenuConfiguration {
                 MenuSectionConfiguration(
                     id = GROUP_4_ID,
                     presentationMode = Grid,
-                    items = listOf(History, Bookmarks, Downloads, Passwords),
+                    items = listOf(History, Bookmarks, Downloads, Passwords, Dns),
                 ),
                 MenuSectionConfiguration(
                     id = GROUP_5_ID,
                     presentationMode = Row,
-                    items = listOf(MozillaAccount, Settings),
+                    items = listOf(AiChat, Settings),
                 ),
                 MenuSectionConfiguration(
                     id = GROUP_6_ID,

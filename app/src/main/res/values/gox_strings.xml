@@ -15,4 +15,5 @@
     <string name="gox_proxy_open_direct">Open directly</string>
     <string name="gox_proxy_fallback_proxy">Connection failed, opened through the proxy</string>
     <string name="gox_proxy_fallback_direct">Proxy failed, opened directly</string>
+    <string name="gox_ai_chat">AI chat</string>
 </resources>

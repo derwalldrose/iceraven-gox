@@ -41,6 +41,9 @@ import org.mozilla.fenix.components.accounts.MozillaAccountMenuItemProvider
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem
 import org.mozilla.fenix.customtabs.CustomTabAppMenuItemProvider
 import org.mozilla.fenix.downloads.DownloadsMenuItemProvider
+import org.mozilla.fenix.goxproxy.AiChatMenuItemProvider
+import org.mozilla.fenix.goxproxy.DnsMenuItemProvider
+import org.mozilla.fenix.goxproxy.ProxySwitchMenuItemProvider
 import org.mozilla.fenix.home.CustomizeHomepageMenuItemProvider
 import org.mozilla.fenix.home.topsites.ShortcutMenuItemProvider
 import org.mozilla.fenix.ipprotection.VpnMenuItemProvider
@@ -317,6 +320,19 @@ class MenuItemProvidersFactory(
                 PasswordsMenuItemProvider(
                     isAutofillSupported = settings.isAutofillSupported,
                     target = target,
+                )
+
+            FenixMenuItem.Dns -> DnsMenuItemProvider(target = target)
+
+            FenixMenuItem.AiChat -> AiChatMenuItemProvider(context = context, target = target)
+
+            FenixMenuItem.ProxySwitch ->
+                ProxySwitchMenuItemProvider(
+                    browserStore = browserStore,
+                    target = target,
+                    settings = settings,
+                    loadUrl = { url, tabId -> useCases.sessionUseCases.loadUrl(url = url, sessionId = tabId) },
+                    scope = menuViewScope,
                 )
 
             FenixMenuItem.MozillaAccount ->
