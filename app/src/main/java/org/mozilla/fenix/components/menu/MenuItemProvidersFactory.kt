@@ -41,7 +41,6 @@ import org.mozilla.fenix.components.accounts.MozillaAccountMenuItemProvider
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem
 import org.mozilla.fenix.customtabs.CustomTabAppMenuItemProvider
 import org.mozilla.fenix.downloads.DownloadsMenuItemProvider
-import org.mozilla.fenix.goxproxy.AiChatMenuItemProvider
 import org.mozilla.fenix.goxproxy.DnsMenuItemProvider
 import org.mozilla.fenix.goxproxy.ProxySwitchMenuItemProvider
 import org.mozilla.fenix.home.CustomizeHomepageMenuItemProvider
@@ -323,8 +322,6 @@ class MenuItemProvidersFactory(
                 )
 
             FenixMenuItem.Dns -> DnsMenuItemProvider(target = target)
-
-            FenixMenuItem.AiChat -> AiChatMenuItemProvider(context = context, target = target)
 
             FenixMenuItem.ProxySwitch ->
                 ProxySwitchMenuItemProvider(

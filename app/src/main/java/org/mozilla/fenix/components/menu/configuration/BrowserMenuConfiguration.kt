@@ -20,7 +20,6 @@ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.History
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.IPProtection
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.More
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.MoveToNormalTabs
-import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.AiChat
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Dns
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.ProxySwitch
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.OpenInApp
@@ -162,7 +161,7 @@ object BrowserMenuConfiguration {
                 MenuSectionConfiguration(
                     id = GROUP_5_ID,
                     presentationMode = Row,
-                    items = listOf(AiChat, Settings),
+                    items = listOf(Settings),
                 ),
                 MenuSectionConfiguration(
                     id = GROUP_6_ID,

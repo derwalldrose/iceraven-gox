@@ -157,7 +157,6 @@ fun MainMenu(
     onMozillaAccountButtonClick: () -> Unit,
     onSettingsButtonClick: () -> Unit,
     onDnsOverHttpsClick: () -> Unit = {},
-    onAiChatClick: () -> Unit = {},
     proxySwitchLabel: String? = null,
     onProxySwitchClick: () -> Unit = {},
     onCustomizeHomepageButtonClick: () -> Unit,
@@ -327,11 +326,6 @@ fun MainMenu(
         )
 
         MenuGroup {
-            MenuItem(
-                label = "AI 聊天",
-                beforeIconPainter = painterResource(id = iconsR.drawable.mozac_ic_globe_24),
-                onClick = onAiChatClick,
-            )
             if (proxySwitchLabel != null) {
                 MenuItem(
                     label = proxySwitchLabel,

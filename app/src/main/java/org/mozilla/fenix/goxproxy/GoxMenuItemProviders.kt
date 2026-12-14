@@ -4,9 +4,6 @@
 
 package org.mozilla.fenix.goxproxy
 
-import android.app.Activity
-import android.content.Context
-import android.content.Intent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,16 +25,12 @@ import org.mozilla.fenix.R
 import org.mozilla.fenix.components.menu.MenuHost
 import org.mozilla.fenix.components.menu.MenuItemProvider
 import org.mozilla.fenix.components.menu.MenuTarget
-import org.mozilla.fenix.goxai.AiChatActivity
 import org.mozilla.fenix.utils.Settings
 
 /** Menu events of the gox menu items. */
 sealed interface GoxMenuEvent : MenuEvent {
     /** Open the DNS over HTTPS settings. */
     data object Dns : GoxMenuEvent
-
-    /** Open the AI chat. */
-    data object AiChat : GoxMenuEvent
 
     /** Open the current page the other way: directly, or through the proxy. */
     data object ProxySwitch : GoxMenuEvent
@@ -61,33 +54,6 @@ class DnsMenuItemProvider(target: MenuTarget) : MenuItemProvider {
             StandardMenuItem(
                 title = MenuItemTitle(Text.Resource(R.string.browser_menu_dns_short)),
                 icon = MenuItemIconRes(iconsR.drawable.mozac_ic_globe_24),
-            )
-    }
-}
-
-/** Menu item opening the AI chat. */
-class AiChatMenuItemProvider(private val context: Context, target: MenuTarget) : MenuItemProvider {
-    override val itemsFlow: StateFlow<List<MenuItem>> =
-        MutableStateFlow(
-            listOf(
-                if (target == MenuTarget.CustomizeMenu) DEFAULT_ITEM else DEFAULT_ITEM.copy(onClickEvent = GoxMenuEvent.AiChat)
-            )
-        )
-
-    override fun handles(event: MenuEvent) = event == GoxMenuEvent.AiChat
-
-    override fun onEvent(event: MenuEvent, menu: MenuHost) {
-        menu.dismiss()
-        val intent = Intent(context, AiChatActivity::class.java)
-        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-    }
-
-    private companion object {
-        val DEFAULT_ITEM =
-            StandardMenuItem(
-                title = MenuItemTitle(Text.Resource(R.string.gox_ai_chat)),
-                icon = MenuItemIconRes(iconsR.drawable.mozac_ic_sparkle_24),
             )
     }
 }

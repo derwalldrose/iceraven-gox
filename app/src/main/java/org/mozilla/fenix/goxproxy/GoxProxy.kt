@@ -45,14 +45,19 @@ object GoxProxy {
 
     fun prefix(settings: Settings): String? = ProxyRouting.normalizePrefix(settings.goxProxyPrefix)
 
-    /** The other route for [url]: proxied addresses switch to direct, web addresses to the proxy. */
+    /**
+     * The other route for [url]: proxied addresses switch to direct, web addresses to the proxy.
+     * Search engine click-tracking links (e.g. `google.com/url?q=...`) switch to their real
+     * destination, not to the tracking page.
+     */
     fun switchFor(settings: Settings, url: String?): Switch? {
         val prefix = prefix(settings) ?: return null
         if (url == null) return null
-        ProxyRouting.unwrap(url, prefix)?.let { return Switch(it, direct = true) }
-        val host = ProxyRouting.hostOf(url) ?: return null
+        ProxyRouting.unwrap(url, prefix)?.let { return Switch(ProxyRouting.realDestination(it), direct = true) }
+        val target = ProxyRouting.realDestination(url)
+        val host = ProxyRouting.hostOf(target) ?: return null
         if (ProxyRouting.isLocalHost(host) || host == ProxyRouting.hostOf(prefix)) return null
-        return ProxyRouting.wrap(url, prefix)?.let { Switch(it, direct = false) }
+        return ProxyRouting.wrap(target, prefix)?.let { Switch(it, direct = false) }
     }
 
     /**

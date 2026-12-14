@@ -12,7 +12,6 @@ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Downloads
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Extensions
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.History
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.IPProtection
-import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.AiChat
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Dns
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Passwords
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Quit
@@ -55,7 +54,7 @@ object HomeMenuConfiguration {
             MenuSectionConfiguration(
                 id = GROUP_5_ID,
                 presentationMode = Row,
-                items = listOf(AiChat, CustomizeHomepage, Settings),
+                items = listOf(CustomizeHomepage, Settings),
             ),
             MenuSectionConfiguration(
                 id = GROUP_6_ID,
