@@ -49,19 +49,28 @@ object XrayNodeEditor {
             .setTitle("添加节点")
             .setItems(labels.toTypedArray()) { _, which ->
                 val scheme = NodeLink.PROTOCOLS.keys.elementAtOrNull(which)
-                if (scheme == null) {
-                    editRaw(context, "", onDone)
-                } else {
-                    val node = NodeLink.Node(scheme, port = if (scheme == "socks") 1080 else 443)
-                    when (scheme) {
-                        "vless" -> { node["encryption"] = "none"; node["type"] = "tcp"; node["security"] = "tls"; node["fp"] = "chrome" }
-                        "vmess", "trojan" -> { node["type"] = "tcp"; node["security"] = "tls" }
-                        "ss" -> node[NodeLink.METHOD] = "aes-256-gcm"
-                    }
-                    form(context, node, onDone)
-                }
+                if (scheme == null) editRaw(context, "", onDone) else addProtocol(context, scheme, onDone)
             }
             .show()
+    }
+
+    /** Empty form for [scheme] with v2rayNG-like defaults. */
+    fun addProtocol(context: Context, scheme: String, onDone: (String) -> Unit) {
+        val node = NodeLink.Node(scheme, port = if (scheme == "socks") 1080 else 443)
+        when (scheme) {
+            "vless" -> {
+                node["encryption"] = "none"
+                node["type"] = "tcp"
+                node["security"] = "tls"
+                node["fp"] = "chrome"
+            }
+            "vmess", "trojan" -> {
+                node["type"] = "tcp"
+                node["security"] = "tls"
+            }
+            "ss" -> node[NodeLink.METHOD] = "aes-256-gcm"
+        }
+        form(context, node, onDone)
     }
 
     /** Opens [link] in the form, or as text when the form cannot represent it (JSON outbounds). */

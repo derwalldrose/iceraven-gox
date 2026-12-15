@@ -35,6 +35,20 @@
         app:isPreferenceVisible="false" />
 
     <androidx.preference.PreferenceCategory
+        android:title="@string/gox_category_proxy"
+        android:layout="@layout/preference_category_no_icon_style">
+        <androidx.preference.Preference
+            android:key="@string/pref_key_gox_xray_settings"
+            android:title="@string/gox_xray_title"
+            app:iconSpaceReserved="false" />
+
+        <androidx.preference.Preference
+            android:key="@string/pref_key_gox_proxy_settings"
+            android:title="@string/gox_proxy_settings_title"
+            app:iconSpaceReserved="false" />
+    </androidx.preference.PreferenceCategory>
+
+    <androidx.preference.PreferenceCategory
         android:title="@string/preferences_category_general"
         android:layout="@layout/preference_category_no_icon_style">
         <androidx.preference.Preference
@@ -194,16 +208,6 @@
         <androidx.preference.Preference
             android:key="@string/pref_key_open_links_in_apps"
             android:title="@string/preferences_open_links_in_apps"
-            app:iconSpaceReserved="false" />
-
-        <androidx.preference.Preference
-            android:key="@string/pref_key_gox_xray_settings"
-            android:title="@string/gox_xray_title"
-            app:iconSpaceReserved="false" />
-
-        <androidx.preference.Preference
-            android:key="@string/pref_key_gox_proxy_settings"
-            android:title="@string/gox_proxy_settings_title"
             app:iconSpaceReserved="false" />
 
         <androidx.preference.Preference

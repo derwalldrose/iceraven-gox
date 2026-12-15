@@ -15,6 +15,7 @@
     <string name="gox_proxy_open_direct">Open directly</string>
     <string name="gox_proxy_fallback_proxy">Connection failed, opened through the proxy</string>
     <string name="gox_proxy_fallback_direct">Proxy failed, opened directly</string>
+    <string name="gox_category_proxy">Proxy</string>
     <string name="gox_xray_title">Xray proxy</string>
     <string name="gox_xray_menu">Xray</string>
     <string name="gox_xray_site_direct">Site: direct</string>
