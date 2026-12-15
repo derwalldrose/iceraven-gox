@@ -23,22 +23,30 @@ import java.util.concurrent.ExecutorService
  * CONNECT request and Xray's reply pass through unchanged.
  */
 class SocksBridge(
-    private val xrayPort: Int,
-    private val user: String,
-    private val pass: String,
+    /**
+     * Xray's current port and credentials. May block while Xray (re)starts, so connections made
+     * meanwhile wait instead of failing; null when Xray is not available.
+     */
+    private val upstream: () -> Upstream?,
     private val executor: ExecutorService,
     private val onError: (String) -> Unit = {},
 ) {
+    data class Upstream(val port: Int, val user: String, val pass: String)
+
+    constructor(xrayPort: Int, user: String, pass: String, executor: ExecutorService, onError: (String) -> Unit = {}) :
+        this({ Upstream(xrayPort, user, pass) }, executor, onError)
+
     /** Serves one accepted browser connection; returns when either side closes. */
     fun serve(client: InputStream, clientOut: OutputStream, closeClient: Closeable) {
-        var upstream: Socket? = null
+        var xraySocket: Socket? = null
         try {
             acceptGreeting(client, clientOut)
+            val target = upstream() ?: throw IOException("Xray 未运行")
             val socket = Socket()
-            upstream = socket
+            xraySocket = socket
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress("127.0.0.1", xrayPort), CONNECT_TIMEOUT_MS)
-            login(socket.getInputStream(), socket.getOutputStream(), user, pass)
+            socket.connect(InetSocketAddress("127.0.0.1", target.port), CONNECT_TIMEOUT_MS)
+            login(socket.getInputStream(), socket.getOutputStream(), target.user, target.pass)
             val up = socket.getOutputStream()
             val down = socket.getInputStream()
             executor.execute {
@@ -50,7 +58,7 @@ class SocksBridge(
         } catch (e: IOException) {
             onError(e.message ?: e.javaClass.simpleName)
             runCatching { closeClient.close() }
-            runCatching { upstream?.close() }
+            runCatching { xraySocket?.close() }
         }
     }
 

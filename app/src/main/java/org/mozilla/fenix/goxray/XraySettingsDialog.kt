@@ -127,9 +127,9 @@ object XraySettingsDialog {
             }
         }
 
-        fun testNode(link: String, index: Int, onDone: (String) -> Unit = {}) {
+        fun testNode(link: String, index: Int, executor: java.util.concurrent.Executor = pool, onDone: (String) -> Unit = {}) {
             latency[link] = "…"
-            pool.execute {
+            executor.execute {
                 val result = XrayController.realDelay(app, link, index)
                 main.post {
                     latency[link] = result
@@ -288,7 +288,7 @@ object XraySettingsDialog {
             if (!settings.goxXrayEnabled || !XrayController.isRunning) return@setOnClickListener
             status = "正在测试…"
             refresh()
-            testNode(link, selected) { result ->
+            testNode(link, selected) { result: String ->
                 status = if (result.endsWith(" ms")) "连接成功：延时 $result" else "连接失败：$result"
             }
         }
@@ -340,10 +340,17 @@ object XraySettingsDialog {
                     menu.add(0, 1, 0, "测试全部节点延迟")
                     menu.add(0, 2, 0, "按延迟排序")
                     menu.add(0, 3, 0, "路由设置")
+                    menu.add(0, 5, 0, "设置（分片、Mux、DNS、测速）")
                     menu.add(0, 4, 0, "诊断")
                     setOnMenuItemClickListener { item ->
                         when (item.itemId) {
-                            1 -> { nodes.forEachIndexed { i, link -> testNode(link, i) }; refresh() }
+                            1 -> {
+                                val n = XrayController.core(settings).testConcurrency
+                                val executor = Executors.newFixedThreadPool(n)
+                                nodes.forEachIndexed { i, link -> testNode(link, i, executor) }
+                                executor.shutdown()
+                                refresh()
+                            }
                             2 -> {
                                 val current = nodes.getOrNull(selected)
                                 nodes.sortBy { link -> latency[link]?.removeSuffix(" ms")?.toIntOrNull() ?: Int.MAX_VALUE }
@@ -353,6 +360,7 @@ object XraySettingsDialog {
                             }
                             3 -> XrayRoutingPage.show(context) { if (settings.goxXrayEnabled) applyNow() }
                             4 -> showDiagnostics(context)
+                            5 -> XrayCorePage.show(context) { if (settings.goxXrayEnabled) applyNow() }
                         }
                         true
                     }

@@ -34,10 +34,12 @@ object XrayConfig {
          * instead of using the system resolver, which the linux/arm build cannot reach on Android.
          */
         val serverHosts: Map<String, String> = emptyMap(),
+        val core: XrayCoreOptions = XrayCoreOptions(),
     )
 
     const val DEFAULT_DOH = "https://8.8.8.8/dns-query"
-    private const val CN_DOH = "https+local://223.5.5.5/dns-query"
+    private const val TAG_DNS = "dns-module"
+    private const val TAG_DOMESTIC_DNS = "domestic-dns"
 
     /** A display name for [link]: the `#fragment` of a share link, `ps` of vmess, or host:port. */
     fun nameOf(link: String): String {
@@ -90,13 +92,23 @@ object XrayConfig {
 
     /** The complete config: a SOCKS inbound for the browser, the proxy, direct and block outbounds. */
     fun build(link: String, options: Options): JSONObject {
-        // Mainland domains resolve through AliDNS directly, the rest through the DoH (via the node).
-        // DNS is only used for direct connections and for IPIfNonMatch/IPOnDemand.
+        // Mainland domains resolve through the direct DNS, the rest through the remote DoH (via the
+        // node). DNS is only used for direct connections and for IPIfNonMatch/IPOnDemand.
+        val core = options.core
         val dns = JSONArray()
-        dns.put(JSONObject().put("address", CN_DOH).put("domains", JSONArray().put("geosite:cn")).put("skipFallback", true))
+        dns.put(
+            JSONObject()
+                .put("address", core.domesticDns.ifBlank { XrayCoreOptions.DEFAULT_DOMESTIC_DNS })
+                .put("domains", JSONArray().put("geosite:cn"))
+                .put("skipFallback", true)
+                .put("tag", TAG_DOMESTIC_DNS),
+        )
         dns.put(options.doh.ifBlank { DEFAULT_DOH })
 
         val rules = JSONArray()
+        // Queries of the DNS module itself: the direct DNS goes direct, the remote one through the node.
+        rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put(TAG_DOMESTIC_DNS)).put("outboundTag", "direct"))
+        rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put(TAG_DNS)).put("outboundTag", "proxy"))
         fun rule(tag: String, domains: List<String>) {
             if (domains.isEmpty()) return
             val list = JSONArray()
@@ -125,18 +137,28 @@ object XrayConfig {
                 )
 
         val proxy = outbound(link)
-        val dnsConfig = JSONObject().put("servers", dns).put("queryStrategy", "UseIPv4")
+        applyCore(proxy, core)
+        val dnsConfig = JSONObject().put("servers", dns).put("queryStrategy", "UseIPv4").put("tag", TAG_DNS)
+        if (core.serveStale) dnsConfig.put("serveStale", true)
+        if (core.parallelQuery) dnsConfig.put("enableParallelQuery", true)
+        val hosts = JSONObject()
+        XrayCoreOptions.BUILTIN_HOSTS.forEach { (k, v) -> hosts.put(k, XrayCoreOptions.hostValue(v)) }
+        // Domains a rule blocks resolve to loopback, as in v2rayNG.
+        options.rules.filter { it.enabled && it.outboundTag == XrayRouting.BLOCK }.flatMap { it.domain }
+            .forEach { hosts.put(it, "127.0.0.1") }
+        core.userHosts().forEach { (k, v) -> hosts.put(k, XrayCoreOptions.hostValue(v)) }
+        dnsConfig.put("hosts", hosts)
         val server = proxy.optJSONObject("settings")?.optString("address").orEmpty()
         val serverIp = options.serverHosts[server]
         if (serverIp != null) {
-            dnsConfig.put("hosts", JSONObject().put(server, serverIp))
+            hosts.put(server, serverIp)
             val stream = proxy.optJSONObject("streamSettings") ?: JSONObject().also { proxy.put("streamSettings", it) }
             val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
             sockopt.put("domainStrategy", "UseIPv4")
         }
 
         return JSONObject()
-            .put("log", JSONObject().put("loglevel", "warning"))
+            .put("log", JSONObject().put("loglevel", core.logLevel))
             .put("dns", dnsConfig)
             .put("inbounds", JSONArray().put(inbound))
             .put(
@@ -157,6 +179,43 @@ object XrayConfig {
                     .put("domainStrategy", options.domainStrategy.takeIf { it in XrayRouting.DOMAIN_STRATEGIES } ?: XrayRouting.DEFAULT_DOMAIN_STRATEGY)
                     .put("rules", rules),
             )
+    }
+
+    /**
+     * v2rayNG's global outbound options: Mux for VLESS/VMess (not with xhttp; TCP mux off with a
+     * flow), and TLS ClientHello fragmentation via `finalmask` for TLS/REALITY.
+     */
+    fun applyCore(proxy: JSONObject, core: XrayCoreOptions) {
+        val protocol = proxy.optString("protocol")
+        val stream = proxy.optJSONObject("streamSettings")
+        val network = stream?.optString("network").orEmpty()
+        if (core.mux && protocol in setOf("vless", "vmess") && network != "xhttp") {
+            val flow = proxy.optJSONObject("settings")?.optString("flow").orEmpty()
+            proxy.put(
+                "mux",
+                JSONObject()
+                    .put("enabled", true)
+                    .put("concurrency", if (flow.isNotEmpty()) -1 else core.muxConcurrency)
+                    .put("xudpConcurrency", core.muxXudpConcurrency)
+                    .put("xudpProxyUDP443", core.muxXudpQuic),
+            )
+        }
+        val security = stream?.optString("security").orEmpty()
+        val chained = stream?.optJSONObject("sockopt")?.optString("dialerProxy").orEmpty().isNotEmpty()
+        if (core.fragment && stream != null && security in setOf("tls", "reality") && !chained) {
+            val packets = if (security == "reality" && core.fragmentPackets == "tlshello") "1-3" else core.fragmentPackets
+            val fragment =
+                JSONObject().put("type", "fragment").put(
+                    "settings",
+                    JSONObject()
+                        .put("packets", packets)
+                        .put("length", core.fragmentLength)
+                        .put("delay", core.fragmentInterval)
+                        .put("maxSplit", core.fragmentMaxSplit),
+                )
+            val mask = stream.optJSONObject("finalmask") ?: JSONObject().also { stream.put("finalmask", it) }
+            if ((mask.optJSONArray("tcp")?.length() ?: 0) == 0) mask.put("tcp", JSONArray().put(fragment))
+        }
     }
 
     // ---- share links ----

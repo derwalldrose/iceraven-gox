@@ -43,7 +43,7 @@ object XrayRoutingPage {
         val textSecondary = XraySettingsDialog.color(context, android.R.attr.textColorSecondary, Color.GRAY)
 
         val rules = XrayController.rules(settings).toMutableList()
-        val before = listOf(XrayRouting.toJson(rules), settings.goxXrayDomainStrategy, settings.goxXrayDoh, settings.goxXrayDirectSites, settings.goxXrayProxySites, settings.goxXrayTcpBridge.toString())
+        val before = listOf(XrayRouting.toJson(rules), settings.goxXrayDomainStrategy, settings.goxXrayDirectSites, settings.goxXrayProxySites, settings.goxXrayTcpBridge.toString())
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -132,7 +132,6 @@ object XrayRoutingPage {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or (if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
             if (!multi) isSingleLine = true
         }
-        val doh = field("远程 DNS（DoH），留空用 ${XrayConfig.DEFAULT_DOH}", settings.goxXrayDoh)
         val direct = field("总是直连的网站（菜单里“此网站直连”），逗号分隔", settings.goxXrayDirectSites, multi = true)
         val proxy = field("总是走代理的网站（菜单里“此网站走代理”），逗号分隔", settings.goxXrayProxySites, multi = true)
         val tcpBridge = CheckBox(context).apply {
@@ -203,8 +202,7 @@ object XrayRoutingPage {
             addView(strategyNote, lp)
             addView(header("规则（从上到下匹配，命中即停；都不命中走代理）"), lp)
             addView(list, lp)
-            addView(header("DNS 与其他"), lp)
-            addView(doh, fieldLp)
+            addView(header("其他（DNS 在 Xray 设置里）"), lp)
             addView(direct, fieldLp)
             addView(proxy, fieldLp)
             addView(tcpBridge, fieldLp)
@@ -233,15 +231,12 @@ object XrayRoutingPage {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         dialog.setOnDismissListener {
-            val dohText = doh.text.toString().trim().takeIf { it.isEmpty() || it.startsWith("https://") || it.startsWith("https+local://") }
             settings.goxXrayRules = XrayRouting.toJson(rules)
             settings.goxXrayDomainStrategy = XrayRouting.DOMAIN_STRATEGIES[strategy.selectedItemPosition.coerceIn(0, XrayRouting.DOMAIN_STRATEGIES.lastIndex)]
-            if (dohText != null) settings.goxXrayDoh = dohText
             settings.goxXrayDirectSites = XrayController.sites(direct.text.toString()).joinToString(", ")
             settings.goxXrayProxySites = XrayController.sites(proxy.text.toString()).joinToString(", ")
             settings.goxXrayTcpBridge = tcpBridge.isChecked
-            val after = listOf(settings.goxXrayRules, settings.goxXrayDomainStrategy, settings.goxXrayDoh, settings.goxXrayDirectSites, settings.goxXrayProxySites, settings.goxXrayTcpBridge.toString())
-            if (dohText == null) android.widget.Toast.makeText(context, "DoH 需要 https:// 开头，未保存这一项", android.widget.Toast.LENGTH_LONG).show()
+            val after = listOf(settings.goxXrayRules, settings.goxXrayDomainStrategy, settings.goxXrayDirectSites, settings.goxXrayProxySites, settings.goxXrayTcpBridge.toString())
             if (after != before) onSaved()
         }
         dialog.show()

@@ -28,6 +28,12 @@ object SocksProbe {
         host: String = TEST_HOST,
         path: String = TEST_PATH,
     ): String {
+        connect(input, output, auth, host, 80)
+        return request(input, output, host, path)
+    }
+
+    /** SOCKS5 greeting (with [auth] or none) and CONNECT to [host]:[port] by name. */
+    fun connect(input: InputStream, output: OutputStream, auth: Pair<String, String>?, host: String, port: Int) {
         if (auth != null) {
             SocksBridge.login(input, output, auth.first, auth.second)
         } else {
@@ -36,7 +42,7 @@ object SocksProbe {
             if (read(input) != 5 || read(input) != 0) throw IOException("SOCKS 握手被拒绝")
         }
         val name = host.toByteArray(Charsets.US_ASCII)
-        output.write(byteArrayOf(5, 1, 0, 3, name.size.toByte()) + name + byteArrayOf(0, 80))
+        output.write(byteArrayOf(5, 1, 0, 3, name.size.toByte()) + name + byteArrayOf((port shr 8).toByte(), port.toByte()))
         output.flush()
         read(input)
         val reply = read(input)
@@ -50,7 +56,11 @@ object SocksProbe {
             }
         repeat(skip + 2) { read(input) }
         if (reply != 0) throw IOException("代理连接目标失败（SOCKS 错误 $reply）")
-        output.write("GET $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+    }
+
+    /** Sends GET [path] with Host [host] and returns the status line. */
+    fun request(input: InputStream, output: OutputStream, host: String, path: String): String {
+        output.write("GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
         output.flush()
         val line = StringBuilder()
         while (true) {
@@ -60,6 +70,19 @@ object SocksProbe {
         }
         if (!line.startsWith("HTTP/")) throw IOException("节点没有返回 HTTP 响应")
         return line.toString()
+    }
+
+    /** `https://host[:port]/path` -> (https?, host, port, path); null when it is not http(s). */
+    fun parseUrl(url: String): Triple<Boolean, Pair<String, Int>, String>? {
+        val https = url.startsWith("https://", true)
+        if (!https && !url.startsWith("http://", true)) return null
+        val rest = url.substringAfter("://")
+        val authority = rest.substringBefore('/').substringBefore('?')
+        val path = "/" + rest.substringAfter('/', "").let { if (rest.contains('/')) it else "" }
+        val host = authority.substringBefore(':')
+        val port = authority.substringAfter(':', "").toIntOrNull() ?: if (https) 443 else 80
+        if (host.isBlank() || port !in 1..65535) return null
+        return Triple(https, host to port, path)
     }
 
     private fun read(input: InputStream): Int {
