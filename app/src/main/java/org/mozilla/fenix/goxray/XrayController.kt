@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object XrayController {
     private const val TAG = "GoxXray"
-    private const val STARTUP_TIMEOUT_MS = 4_000L
+    private const val STARTUP_TIMEOUT_MS = 15_000L
     private const val STATE_PREFS = "gox_xray_state"
     private const val PROBE_TIMEOUT_MS = 8_000
 
@@ -110,13 +110,17 @@ object XrayController {
                     .exceptionOrNull()
                     ?.let { it.message ?: it.javaClass.simpleName }
             lastError = error.orEmpty()
-            state.edit().putBoolean("applied", error == null).apply()
+            // Gecko is pointed at the socket either way, so turning Xray off later must clear it.
+            state.edit().putBoolean("applied", true).apply()
             val path = socketPath
             val tcp = tcpBridge?.localPort
-            geckoTarget = if (error != null) "" else if (tcp != null) "127.0.0.1:$tcp" else "file://$path"
+            // Fail closed: if Xray did not start, Gecko still points at the (now absent) socket, so pages
+            // fail with a proxy error instead of silently going direct.
+            val target = path.ifEmpty { File(File(app.filesDir, "xray"), "s").path }
+            geckoTarget = if (error != null) "file://$target（Xray 未运行，网页会打不开）" else if (tcp != null) "127.0.0.1:$tcp" else "file://$path"
             main.post {
                 when {
-                    error != null -> GeckoPrefs.clearProxy()
+                    error != null -> GeckoPrefs.useSocksFile(target)
                     tcp != null -> GeckoPrefs.useSocksTcp(tcp)
                     else -> GeckoPrefs.useSocksFile(path)
                 }

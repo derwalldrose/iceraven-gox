@@ -84,14 +84,18 @@ object XraySettingsDialog {
                 button.setOnLongClickListener {
                     MaterialAlertDialogBuilder(context)
                         .setTitle(XrayConfig.nameOf(link))
-                        .setItems(arrayOf("复制链接", "编辑", "删除")) { _, which ->
+                        .setItems(arrayOf("复制链接", "编辑", "编辑链接", "删除")) { _, which ->
                             when (which) {
                                 0 -> copy(context, link)
-                                1 -> editLink(context, link) { edited ->
-                                    nodes[index] = edited
-                                    refresh()
+                                1, 2 -> {
+                                    val save = { edited: String ->
+                                        nodes[index] = edited
+                                        latency.remove(link)
+                                        refresh()
+                                    }
+                                    if (which == 1) XrayNodeEditor.edit(context, link, save) else XrayNodeEditor.editRaw(context, link, save)
                                 }
-                                2 -> {
+                                3 -> {
                                     nodes.removeAt(index)
                                     if (selected >= nodes.size) selected = maxOf(0, nodes.lastIndex)
                                     refresh()
@@ -127,7 +131,7 @@ object XraySettingsDialog {
                 val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                 if (text.isBlank()) Toast.makeText(context, "剪贴板是空的", Toast.LENGTH_SHORT).show() else addLinks(text)
             })
-            addView(button("手动添加") { editLink(context, "") { addLinks(it) } })
+            addView(button("手动添加") { XrayNodeEditor.add(context) { addLinks(it) } })
             addView(button("测速") {
                 val app = context.applicationContext
                 nodes.forEachIndexed { index, link ->
@@ -244,39 +248,6 @@ object XraySettingsDialog {
             )
         }
         return ok to failed
-    }
-
-    private fun editLink(context: Context, link: String, onDone: (String) -> Unit) {
-        val input = EditText(context).apply {
-            hint = "分享链接或 Xray outbound JSON"
-            setText(link)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            minLines = 3
-        }
-        val box = LinearLayout(context).apply {
-            val pad = (20 * context.resources.displayMetrics.density).toInt()
-            setPadding(pad, 0, pad, 0)
-            addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(if (link.isEmpty()) "添加节点" else "编辑节点")
-            .setView(box)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton("确定", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val text = input.text.toString().trim()
-                val error = runCatching { XrayConfig.outbound(if (text.startsWith("{")) text else text.lines().first()) }.exceptionOrNull()
-                if (text.isEmpty() || error != null) {
-                    input.error = error?.message ?: "不能为空"
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
-                onDone(if (text.startsWith("{")) text.replace("\n", " ") else text)
-            }
-        }
-        dialog.show()
     }
 
     private fun copy(context: Context, text: String) {

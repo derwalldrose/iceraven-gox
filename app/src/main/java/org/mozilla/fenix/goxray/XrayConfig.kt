@@ -37,7 +37,7 @@ object XrayConfig {
         val serverHosts: Map<String, String> = emptyMap(),
     )
 
-    const val DEFAULT_DOH = "https://1.1.1.1/dns-query"
+    const val DEFAULT_DOH = "https://8.8.8.8/dns-query"
     private const val CN_DOH = "https+local://223.5.5.5/dns-query"
 
     /** A display name for [link]: the `#fragment` of a share link, `ps` of vmess, or host:port. */
