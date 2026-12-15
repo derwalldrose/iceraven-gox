@@ -22,6 +22,7 @@ object NodeLink {
     const val METHOD = "method"
     const val ALTER_ID = "aid"
     const val CIPHER = "scy"
+    const val SECRET = "secretkey"
 
     /** Protocols the form can edit, with labels. */
     val PROTOCOLS = linkedMapOf(
@@ -31,6 +32,9 @@ object NodeLink {
         "ss" to "Shadowsocks",
         "hysteria2" to "Hysteria2",
         "socks" to "SOCKS",
+        "http" to "HTTP",
+        "wireguard" to "WireGuard",
+        "masque" to "MASQUE",
     )
 
     class Node(
@@ -51,15 +55,28 @@ object NodeLink {
 
     fun fromLink(link: String): Node {
         val text = link.trim()
-        val scheme = text.substringBefore("://", "").lowercase().let { if (it == "hy2") "hysteria2" else if (it == "socks5") "socks" else it }
-        require(scheme in PROTOCOLS) { "表单不支持：${scheme.ifEmpty { "JSON" }}" }
+        val scheme = text.substringBefore("://", "").lowercase().let {
+            when (it) {
+                "hy2" -> "hysteria2"
+                "socks5" -> "socks"
+                "wg" -> "wireguard"
+                else -> it
+            }
+        }
+        require(scheme in PROTOCOLS || scheme == "https") { "表单不支持：${scheme.ifEmpty { "JSON" }}" }
         if (scheme == "vmess") return fromVmess(text.substring(8))
         if (scheme == "ss") return fromShadowsocks(text.substring(5))
         val l = XrayConfig.parse(text)
-        val node = Node(scheme, l.name, l.host, l.port, LinkedHashMap(l.query))
+        val node = Node(if (scheme == "https") "http" else scheme, l.name, l.host, l.port, LinkedHashMap(l.query))
+        if (scheme == "https") node["security"] = "tls"
         when (scheme) {
             "vless" -> node[ID] = l.user
             "trojan", "hysteria2" -> node[PASSWORD] = l.user
+            "wireguard", "masque" -> node[SECRET] = l.user
+            "http", "https" -> {
+                node[USER] = l.user.substringBefore(':')
+                node[PASSWORD] = l.user.substringAfter(':', "")
+            }
             "socks" -> if (l.user.isNotBlank()) {
                 val creds = if (l.user.contains(':')) l.user else runCatching { XrayConfig.decodeBase64(l.user) }.getOrDefault(l.user)
                 node[USER] = creds.substringBefore(':')
@@ -83,6 +100,12 @@ object NodeLink {
                 val user =
                     when (node.scheme) {
                         "vless" -> enc(f.remove(ID).orEmpty())
+                        "wireguard", "masque" -> enc(f.remove(SECRET).orEmpty())
+                        "http" -> {
+                            val u = f.remove(USER).orEmpty()
+                            val p = f.remove(PASSWORD).orEmpty()
+                            if (u.isEmpty() && p.isEmpty()) "" else enc(u) + ":" + enc(p)
+                        }
                         "socks" -> {
                             val u = f.remove(USER).orEmpty()
                             val p = f.remove(PASSWORD).orEmpty()

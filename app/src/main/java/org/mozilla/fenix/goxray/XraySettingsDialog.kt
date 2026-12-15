@@ -257,7 +257,7 @@ object XraySettingsDialog {
             list.removeAllViews()
             if (nodes.isEmpty()) {
                 list.addView(TextView(context).apply {
-                    text = "还没有节点。\n复制分享链接（vless/vmess/trojan/ss/hysteria2/socks）或订阅内容，点右上角 ＋ →“从剪贴板导入”。"
+                    text = "还没有节点。\n复制分享链接（vless/vmess/trojan/ss/hysteria2/socks/http/wireguard/masque）、WireGuard 配置文件或订阅内容，点右上角 ＋ →“从剪贴板导入”。"
                     setTextColor(textSecondary)
                     setPadding(dp(20), dp(24), dp(20), dp(24))
                 })
@@ -325,10 +325,37 @@ object XraySettingsDialog {
                     menu.add(0, 100, 0, "从剪贴板导入")
                     NodeLink.PROTOCOLS.values.forEachIndexed { i, label -> menu.add(0, 200 + i, 0, "手动添加 $label") }
                     menu.add(0, 300, 0, "手动添加（链接或 JSON）")
+                    menu.add(0, 400, 0, "生成 WARP 节点（MASQUE）")
                     setOnMenuItemClickListener { item ->
                         when (item.itemId) {
                             100 -> importClipboard()
                             300 -> XrayNodeEditor.editRaw(context, "") { addLinks(it) }
+                            400 -> MaterialAlertDialogBuilder(context)
+                                .setTitle("生成 WARP 节点")
+                                .setMessage(
+                                    "向 Cloudflare 注册一个免费 WARP 设备，用 MASQUE（HTTP/3）连接。" +
+                                        "需要同意 Cloudflare 的服务条款（cloudflare.com/application/terms）。" +
+                                        (if (XrayController.isRunning) "注册请求经当前节点发出。" else "注册请求直连发出，国内可能连不上；可以先开一个能用的节点。"),
+                                )
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .setPositiveButton("同意并生成") { _, _ ->
+                                    status = "正在注册 WARP…"
+                                    refresh()
+                                    pool.execute {
+                                        val result = runCatching {
+                                            WarpRegistrar.registerMasque { m, u, h, b -> XrayController.fetch(m, u, h, b) }
+                                        }
+                                        main.post {
+                                            status = ""
+                                            result.fold(
+                                                onSuccess = { addLinks(it) },
+                                                onFailure = { Toast.makeText(context, "生成失败：" + (it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show() },
+                                            )
+                                            refresh()
+                                        }
+                                    }
+                                }
+                                .show()
                             else -> XrayNodeEditor.addProtocol(context, NodeLink.PROTOCOLS.keys.elementAt(item.itemId - 200)) { addLinks(it) }
                         }
                         true
@@ -419,6 +446,7 @@ object XraySettingsDialog {
 
     /** Valid links from pasted text: one per line, or a base64 subscription body. */
     fun parseImport(text: String): Pair<List<String>, List<String>> {
+        XrayConfig.wireguardFromConf(text)?.let { return listOf(it) to emptyList() }
         var body = text.trim()
         if (!body.contains("://") && !body.startsWith("{")) {
             body = runCatching { XrayConfig.decodeBase64(body) }.getOrDefault(body)

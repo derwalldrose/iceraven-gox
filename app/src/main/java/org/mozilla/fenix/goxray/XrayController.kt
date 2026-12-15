@@ -255,6 +255,13 @@ object XrayController {
 
     fun core(settings: Settings): XrayCoreOptions = XrayCoreOptions.fromJson(settings.goxXrayCore)
 
+    /** Xray's SOCKS port while it runs, so app-side requests (subscriptions, WARP) go the same way as pages. */
+    fun httpProxy(): SocksHttp.Proxy? = running?.takeIf { isRunning }?.let { SocksHttp.Proxy(it.port, it.user, it.pass) }
+
+    /** HTTP through the running Xray, or direct when it is off. Blocking. */
+    fun fetch(method: String, url: String, headers: Map<String, String> = emptyMap(), body: ByteArray? = null): SocksHttp.Response =
+        SocksHttp.fetch(method, url, headers, body, httpProxy())
+
     /**
      * Starts Xray for [link] with its own config file [configName] in [dir] and waits until its
      * SOCKS port answers. Throws with the end of Xray's log when it does not come up.

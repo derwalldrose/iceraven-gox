@@ -38,6 +38,9 @@ object XrayConfig {
     )
 
     const val DEFAULT_DOH = "https://8.8.8.8/dns-query"
+    private const val WARP_ADDRESS_V4 = "172.16.0.2/32"
+    private const val WIREGUARD_MTU = 1280
+    const val WARP_MASQUE_SNI = "consumer-masque.cloudflareclient.com"
     private const val TAG_DNS = "dns-module"
     private const val TAG_DOMESTIC_DNS = "domestic-dns"
 
@@ -61,15 +64,23 @@ object XrayConfig {
         return text.take(40)
     }
 
-    /** Server host and port of [link], for the TCP latency test. */
+    /** Server host and port of [link] (for WireGuard, the first peer's endpoint). */
     fun endpointOf(link: String): Pair<String, Int>? =
-        runCatching {
-            val out = outbound(link)
-            val s = out.getJSONObject("settings")
-            val host = s.optString("address")
-            val port = s.optInt("port")
-            if (host.isNotBlank() && port > 0) host to port else null
-        }.getOrNull()
+        runCatching { endpointOf(outbound(link)) }.getOrNull()
+
+    private fun endpointOf(out: JSONObject): Pair<String, Int>? {
+        val s = out.optJSONObject("settings") ?: return null
+        val peer = s.optJSONArray("peers")?.optJSONObject(0)
+        if (peer != null) {
+            val endpoint = peer.optString("endpoint")
+            val host = if (endpoint.startsWith("[")) endpoint.substringAfter('[').substringBefore(']') else endpoint.substringBeforeLast(':')
+            val port = endpoint.substringAfterLast(':').toIntOrNull() ?: return null
+            return if (host.isNotBlank()) host to port else null
+        }
+        val host = s.optString("address")
+        val port = s.optInt("port")
+        return if (host.isNotBlank() && port > 0) host to port else null
+    }
 
     /** The Xray outbound (tag `proxy`) for [link]; throws [IllegalArgumentException] with a readable reason. */
     fun outbound(link: String): JSONObject {
@@ -84,6 +95,9 @@ object XrayConfig {
                 scheme == "ss" -> shadowsocks(text.substring(5))
                 scheme == "hysteria2" || scheme == "hy2" -> hysteria2(parse(text))
                 scheme == "socks" || scheme == "socks5" -> socks(parse(text))
+                scheme == "http" || scheme == "https" -> http(parse(text), scheme == "https")
+                scheme == "wireguard" || scheme == "wg" -> wireguard(parse(text))
+                scheme == "masque" -> masque(parse(text))
                 else -> throw IllegalArgumentException("不支持的链接类型：${scheme.ifEmpty { "?" }}")
             }
         out.put("tag", "proxy")
@@ -148,10 +162,14 @@ object XrayConfig {
             .forEach { hosts.put(it, "127.0.0.1") }
         core.userHosts().forEach { (k, v) -> hosts.put(k, XrayCoreOptions.hostValue(v)) }
         dnsConfig.put("hosts", hosts)
-        val server = proxy.optJSONObject("settings")?.optString("address").orEmpty()
+        val server = endpointOf(proxy)?.first.orEmpty()
         val serverIp = options.serverHosts[server]
         if (serverIp != null) {
             hosts.put(server, serverIp)
+            // WireGuard dials the endpoint itself; give it the address directly.
+            proxy.optJSONObject("settings")?.optJSONArray("peers")?.optJSONObject(0)?.let { peer ->
+                peer.put("endpoint", serverIp + ":" + endpointOf(proxy)!!.second)
+            }
             val stream = proxy.optJSONObject("streamSettings") ?: JSONObject().also { proxy.put("streamSettings", it) }
             val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
             sockopt.put("domainStrategy", "UseIPv4")
@@ -236,9 +254,10 @@ object XrayConfig {
         val name = decode(afterScheme.substringAfter('#', ""))
         val noFrag = afterScheme.substringBefore('#')
         val queryText = noFrag.substringAfter('?', "")
-        val authority = noFrag.substringBefore('?').substringBefore('/')
-        val user = if (authority.contains('@')) decode(authority.substringBeforeLast('@')) else ""
-        val hostPort = authority.substringAfterLast('@')
+        // The user part may contain '/' (base64 WireGuard keys), so split on '@' before looking for a path.
+        val beforeQuery = noFrag.substringBefore('?')
+        val user = if (beforeQuery.contains('@')) decode(beforeQuery.substringBeforeLast('@')) else ""
+        val hostPort = beforeQuery.substringAfterLast('@').substringBefore('/')
         val host: String
         val portText: String
         if (hostPort.startsWith("[")) {
@@ -351,6 +370,101 @@ object XrayConfig {
             settings.put("user", creds.substringBefore(':')).put("pass", creds.substringAfter(':', ""))
         }
         return JSONObject().put("protocol", "socks").put("settings", settings)
+    }
+
+    /** `http://[user:pass@]host:port` (HTTP CONNECT proxy); `https://` or security=tls for TLS. */
+    private fun http(l: Link, https: Boolean): JSONObject {
+        val settings = JSONObject().put("address", l.host).put("port", l.port)
+        if (l.user.isNotBlank()) settings.put("user", l.user.substringBefore(':')).put("pass", l.user.substringAfter(':', ""))
+        val out = JSONObject().put("protocol", "http").put("settings", settings)
+        if (https || l.q("security") == "tls") {
+            out.put("streamSettings", JSONObject().put("network", "raw").put("security", "tls").put("tlsSettings", tlsSettings(l)))
+        }
+        return out
+    }
+
+    /** v2rayNG's `wireguard://privateKey@host:port?publickey=&address=&reserved=&mtu=&presharedkey=`. */
+    private fun wireguard(l: Link): JSONObject {
+        require(l.user.isNotBlank()) { "WireGuard 缺少私钥" }
+        require(l.q("publickey").isNotBlank()) { "WireGuard 缺少对端公钥 publickey" }
+        val endpoint = (if (l.host.contains(':')) "[${l.host}]" else l.host) + ":" + l.port
+        val peer = JSONObject().put("publicKey", l.q("publickey")).put("endpoint", endpoint)
+        if (l.q("presharedkey").isNotBlank()) peer.put("preSharedKey", l.q("presharedkey"))
+        val settings =
+            JSONObject()
+                .put("secretKey", l.user)
+                .put("address", JSONArray(ipv4First(l.q("address"), WARP_ADDRESS_V4)))
+                .put("peers", JSONArray().put(peer))
+                .put("mtu", l.q("mtu").toIntOrNull() ?: WIREGUARD_MTU)
+                // No root on Android: use the user-space stack.
+                .put("noKernelTun", true)
+        val reserved = l.q("reserved").split(',').mapNotNull { it.trim().toIntOrNull() }
+        if (reserved.size == 3 && reserved.any { it != 0 }) settings.put("reserved", JSONArray(reserved))
+        val out = JSONObject().put("protocol", "wireguard").put("settings", settings)
+        if (l.q("dns").isNotBlank()) settings.put("remoteDNS", JSONArray(ipv4First(l.q("dns"), "")))
+        return out
+    }
+
+    /**
+     * v2rayNG's `masque://privateKey@host:port?publickey=&address=&dns=&host=&path=&alpn=&sni=`.
+     * With a key pair it is a Cloudflare WARP node (client certificate, pinned server key).
+     */
+    private fun masque(l: Link): JSONObject {
+        val alpn = l.q("alpn").ifBlank { "h3" }
+        require(alpn == "h3" || alpn == "h2") { "MASQUE 的 alpn 只能是 h3 或 h2" }
+        val settings = JSONObject().put("address", l.host).put("port", l.port)
+            .put("remoteDNS", JSONArray(ipv4First(l.q("dns"), "1.1.1.1,1.0.0.1")))
+        val masque = JSONObject()
+        if (l.q("host").isNotBlank()) masque.put("host", l.q("host"))
+        if (l.q("path").isNotBlank()) masque.put("path", l.q("path"))
+        if (l.q("headers").isNotBlank()) {
+            masque.put("headers", runCatching { JSONObject(l.q("headers")) }.getOrNull() ?: throw IllegalArgumentException("MASQUE headers 不是合法 JSON"))
+        }
+        val warp = l.user.isNotBlank() || l.q("publickey").isNotBlank()
+        if (warp) {
+            require(l.user.isNotBlank() && l.q("publickey").isNotBlank()) { "WARP 需要私钥和对端公钥" }
+            masque.put(
+                "warp",
+                JSONObject().put("privateKey", l.user).put("publicKey", l.q("publickey"))
+                    .put("address", JSONArray(ipv4First(l.q("address"), WARP_ADDRESS_V4).take(1))),
+            )
+        }
+        val tls = JSONObject().put("serverName", l.q("sni").ifBlank { if (warp) WARP_MASQUE_SNI else l.q("host").ifBlank { l.host } })
+            .put("alpn", JSONArray().put(alpn))
+        if (alpn == "h2" && l.q("fp").isNotBlank()) tls.put("fingerprint", l.q("fp"))
+        if (l.q("pcs").isNotBlank()) tls.put("pinnedPeerCertSha256", l.q("pcs"))
+        val stream = JSONObject().put("network", "masque").put("security", "tls").put("tlsSettings", tls).put("masqueSettings", masque)
+        return JSONObject().put("protocol", "masque").put("settings", settings).put("streamSettings", stream)
+    }
+
+    /** Comma-separated addresses; IPv4 ones only (IPv6 is off), else [fallback]. */
+    private fun ipv4First(text: String, fallback: String): List<String> {
+        val all = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        return all.filter { !it.contains(':') }.ifEmpty { fallback.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
+    }
+
+    /** A WireGuard `.conf` file ([Interface] / [Peer]) as a `wireguard://` link; null if [text] is not one. */
+    fun wireguardFromConf(text: String): String? {
+        if (!text.contains("[Interface]", true) || !text.contains("[Peer]", true)) return null
+        val iface = mutableMapOf<String, String>()
+        val peer = mutableMapOf<String, String>()
+        var section: MutableMap<String, String>? = null
+        for (raw in text.lines()) {
+            val line = raw.substringBefore('#').trim()
+            when {
+                line.equals("[Interface]", true) -> section = iface
+                line.equals("[Peer]", true) -> section = if (peer.isEmpty()) peer else null
+                line.contains('=') -> section?.put(line.substringBefore('=').trim().lowercase(), line.substringAfter('=').trim())
+            }
+        }
+        val endpoint = peer["endpoint"] ?: return null
+        val key = iface["privatekey"] ?: return null
+        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+        val q = linkedMapOf("publickey" to peer["publickey"].orEmpty(), "address" to iface["address"].orEmpty().replace(" ", ""))
+        iface["mtu"]?.let { q["mtu"] = it }
+        peer["presharedkey"]?.let { q["presharedkey"] = it }
+        peer["reserved"]?.let { q["reserved"] = it.replace(" ", "") }
+        return "wireguard://" + enc(key) + "@" + endpoint + "?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#" + enc("WireGuard")
     }
 
     /** Transport and TLS/REALITY settings from the common share-link query keys. */

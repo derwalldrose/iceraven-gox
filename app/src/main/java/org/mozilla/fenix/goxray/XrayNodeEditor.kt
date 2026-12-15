@@ -114,9 +114,29 @@ object XrayNodeEditor {
                 f.choice("加密方式", NodeLink.METHOD, SS_METHODS)
                 f.text("密码", NodeLink.PASSWORD)
             }
-            "socks" -> {
+            "socks", "http" -> {
                 f.text("用户名（可空）", NodeLink.USER)
                 f.text("密码（可空）", NodeLink.PASSWORD)
+                if (scheme == "http") f.choice("TLS（HTTPS 代理）", "security", listOf("" to "none", "tls" to "tls"))
+            }
+            "wireguard" -> {
+                f.text("私钥（PrivateKey）", NodeLink.SECRET)
+                f.text("对端公钥（PublicKey）", "publickey")
+                f.text("预共享密钥（可空）", "presharedkey")
+                f.text("本机地址（Address，逗号分隔）", "address", "172.16.0.2/32")
+                f.text("reserved（如 1,2,3，WARP 用）", "reserved", "0,0,0")
+                f.text("MTU", "mtu", "1280", number = true)
+                f.note("WireGuard 握手特征明显，国内连境外容易被识别阻断。")
+            }
+            "masque" -> {
+                f.text("私钥（WARP，可空）", NodeLink.SECRET, "base64 的 ECDSA P-256 私钥")
+                f.text("对端公钥（WARP，可空）", "publickey")
+                f.text("本机地址（WARP）", "address", "172.16.0.2/32")
+                f.text("远程 DNS（逗号分隔）", "dns", "1.1.1.1,1.0.0.1")
+                f.text("host（可空）", "host")
+                f.text("path（可空）", "path")
+                f.choice("ALPN", "alpn", listOf("" to "h3（QUIC）", "h2" to "h2（TCP）"))
+                f.text("headers（JSON，可空）", "headers", multi = true)
             }
         }
 
@@ -138,12 +158,12 @@ object XrayNodeEditor {
         } else if (scheme == "hysteria2") {
             f.header("TLS")
         }
-        val hy = scheme == "hysteria2"
-        f.text("SNI", "sni", "空则用伪装域名或地址") { tlsOn() || hy }
-        f.choice("指纹 fingerprint", "fp", FINGERPRINTS) { tlsOn() }
-        f.choice("ALPN", "alpn", ALPNS) { (tlsOn() && sec() == "tls") || hy }
+        if (scheme == "masque" || scheme == "http") f.header("TLS")
+        f.text("SNI", "sni", "空则用伪装域名或地址") { tlsOn() || scheme in setOf("hysteria2", "masque") || (scheme == "http" && f.v("security") == "tls") }
+        f.choice("指纹 fingerprint", "fp", FINGERPRINTS) { tlsOn() || (scheme == "masque" && f.v("alpn") == "h2") }
+        f.choice("ALPN", "alpn", ALPNS) { (tlsOn() && sec() == "tls") || scheme == "hysteria2" || (scheme == "http" && f.v("security") == "tls") }
         f.text("ECH（echConfigList）", "ech", "如 cloudflare-ech.com+https://dns.alidns.com/dns-query") { (tlsOn() && sec() == "tls") }
-        f.text("证书 SHA256（pcs，跳过校验时必填）", "pcs", "可空") { (tlsOn() && sec() == "tls") || hy }
+        f.text("证书 SHA256（pcs，跳过校验时必填）", "pcs", "可空") { (tlsOn() && sec() == "tls") || scheme in setOf("hysteria2", "masque") || (scheme == "http" && f.v("security") == "tls") }
         f.text("公钥 pbk", "pbk") { tlsOn() && sec() == "reality" }
         f.text("shortId sid", "sid", "可空") { tlsOn() && sec() == "reality" }
         f.text("spiderX spx", "spx", "可空") { tlsOn() && sec() == "reality" }
@@ -173,6 +193,7 @@ object XrayNodeEditor {
                         port == null || port !in 1..65535 -> "端口无效"
                         scheme in setOf("vless", "vmess") && node[NodeLink.ID].isBlank() -> "用户 ID 不能为空"
                         scheme in setOf("trojan", "hysteria2", "ss") && node[NodeLink.PASSWORD].isBlank() -> "密码不能为空"
+                        scheme == "wireguard" && (node[NodeLink.SECRET].isBlank() || node["publickey"].isBlank()) -> "私钥和对端公钥不能为空"
                         else -> null
                     }
                 val link = if (problem == null) {
