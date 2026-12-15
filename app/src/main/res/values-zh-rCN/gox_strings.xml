@@ -13,8 +13,8 @@
 <string name="gox_proxy_fallback_proxy">直连失败，已通过代理打开</string>
 <string name="gox_proxy_fallback_direct">代理失败，已直连打开</string>
 <string name="gox_category_proxy">代理</string>
-<string name="gox_xray_title">Xray 代理</string>
-<string name="gox_xray_menu">Xray</string>
+<string name="gox_xray_title">代理设置</string>
+<string name="gox_xray_menu">代理</string>
 <string name="gox_xray_site_direct">此网站直连</string>
 <string name="gox_xray_site_proxy">此网站走代理</string>
 </resources>

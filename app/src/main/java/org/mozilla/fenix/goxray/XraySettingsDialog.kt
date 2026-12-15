@@ -4,36 +4,32 @@
 
 package org.mozilla.fenix.goxray
 
-import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
-import android.view.WindowInsets
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.graphics.ColorUtils
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.ext.components
 import java.util.concurrent.Executors
 
 /**
- * The Xray page, laid out like v2rayNG: a node list (tap to use, ⋮ for edit/share/test/delete),
- * "+" to import or add, ⋮ for test-all / sort / routing / diagnostics, and a start/stop button
- * with the connection status at the bottom. Every change is saved and applied right away.
+ * The "代理设置" page, laid out like v2rayNG: node cards (tap to use, ⋮ for edit/share/test/delete),
+ * "+" to import or add, ⋮ for test-all / sort / subscriptions / routing / settings / diagnostics,
+ * the EasyTier card on top and a status bar with the start/stop button at the bottom. Every change
+ * is saved and applied right away.
  */
 object XraySettingsDialog {
     private val pool = Executors.newFixedThreadPool(3)
@@ -42,10 +38,15 @@ object XraySettingsDialog {
     /** One-line summary for the settings entry. */
     fun summary(context: Context): String {
         val settings = context.components.settings
-        val node = XrayController.selectedNode(settings) ?: return "未添加节点"
-        val state = if (settings.goxXrayEnabled) "已开启" else "未开启"
+        val et = if (EasyTierController.isEnabled(settings)) "组网已开启" else null
+        val node = XrayController.selectedNode(settings)
+        val proxy = when {
+            node == null -> "未添加节点"
+            settings.goxXrayEnabled -> "已开启 · " + XrayConfig.nameOf(node)
+            else -> "未开启"
+        }
         val error = XrayController.lastError.takeIf { settings.goxXrayEnabled && it.isNotEmpty() }
-        return listOfNotNull("$state · ${XrayConfig.nameOf(node)}", error).joinToString("\n")
+        return listOfNotNull(listOfNotNull(proxy, et).joinToString(" · "), error).joinToString("\n")
     }
 
     /** Applies the settings and shows the outcome as a toast. */
@@ -56,8 +57,8 @@ object XraySettingsDialog {
             val text =
                 when {
                     error != null -> error
-                    XrayController.isActive(settings) -> "Xray 已开启：" + XrayConfig.nameOf(XrayController.selectedNode(settings)!!)
-                    else -> "Xray 已关闭"
+                    XrayController.isActive(settings) -> "代理已开启：" + XrayConfig.nameOf(XrayController.selectedNode(settings)!!)
+                    else -> "代理已关闭"
                 }
             Toast.makeText(app, text, if (error != null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
             onDone()
@@ -79,49 +80,81 @@ object XraySettingsDialog {
             val security = node["security"].ifBlank { if (node.scheme == "trojan") "tls" else "" }
             if (security.isNotBlank() && security != "none") parts += security
         }
-        return parts.joinToString(" · ") + "    " + node.host + ":" + node.port
+        return parts.joinToString(" · ") + "  ·  " + node.host + ":" + node.port
     }
 
     @Suppress("LongMethod", "ComplexMethod")
     fun show(context: Context, onSaved: () -> Unit) {
         val settings = context.components.settings
         val app = context.applicationContext
-        val density = context.resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
-        val bg = color(context, android.R.attr.colorBackground, Color.WHITE)
-        val textPrimary = color(context, android.R.attr.textColorPrimary, Color.BLACK)
-        val textSecondary = color(context, android.R.attr.textColorSecondary, Color.GRAY)
-        val accent = color(context, android.R.attr.colorAccent, Color.rgb(0x75, 0x42, 0xE5))
-        val green = Color.rgb(0x2E, 0x7D, 0x32)
-        val red = Color.rgb(0xC6, 0x28, 0x28)
+        val ui = ProxyUi(context)
+        fun dp(v: Int) = ui.dp(v)
 
         val nodes = XrayController.nodes(settings).toMutableList()
         var selected = settings.goxXraySelected.coerceIn(0, maxOf(0, nodes.lastIndex))
         var subs = XrayController.subs(settings)
         // "" = all, MANUAL, or a subscription id.
         var tab = ""
-        val tabs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val tabScroll = android.widget.HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(tabs)
-        }
         val latency = mutableMapOf<String, String>()
         var status = ""
+        var open = true
 
-        val dialog = Dialog(context)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-
-        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val statusText = TextView(context).apply {
-            textSize = 14f
-            setTextColor(textPrimary)
-            setPadding(dp(16), 0, dp(8), 0)
-            gravity = Gravity.CENTER_VERTICAL
+        val page = ui.Page("代理设置", scroll = false)
+        val (tabScroll, tabs) = ui.chipRow()
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(16))
         }
-        val toggle = TextView(context).apply {
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
+        val listScroll = ScrollView(context).apply {
+            isFillViewport = true
+            addView(list)
+        }
+        page.body.addView(
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(tabScroll, ui.lp)
+                addView(listScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            },
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+
+        // Bottom status bar: state dot, title and detail; the round start/stop button on the right.
+        val dot = View(context)
+        val statusTitle = ui.text("", 15f, bold = true).apply { isSingleLine = true }
+        val statusDetail = ui.text("", 12.5f, ui.onSurfaceVariant).apply { maxLines = 2 }
+        val statusArea = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = ui.ripple(null, 16)
+            addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(12) })
+            addView(
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(statusTitle)
+                    addView(statusDetail)
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+        }
+        val playIcon = ProxyUi.PlayStopDrawable(ui.onPrimary, settings.goxXrayEnabled)
+        val toggle = ImageView(context).apply {
+            setImageDrawable(playIcon)
+            elevation = dp(3).toFloat()
+            contentDescription = "启动或停止代理"
+        }
+        page.footer.apply {
+            visibility = View.VISIBLE
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(ui.container)
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(8), dp(10), dp(16), dp(10))
+            addView(statusArea, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(toggle, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginStart = dp(8) })
         }
 
         fun save() {
@@ -147,7 +180,7 @@ object XraySettingsDialog {
         lateinit var refresh: () -> Unit
 
         fun applyNow() {
-            status = if (settings.goxXrayEnabled) "正在启动…" else ""
+            status = if (settings.goxXrayEnabled || EasyTierController.isEnabled(settings)) "正在启动…" else ""
             refresh()
             XrayController.apply(app) { error ->
                 status = if (error != null) "启动失败：$error" else ""
@@ -207,7 +240,7 @@ object XraySettingsDialog {
             save()
             refresh()
             val msg = "已导入 ${fresh.size} 个节点" + if (failed.isNotEmpty()) "，${failed.size} 行无法识别：${failed.first()}" else ""
-            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            ui.toast(msg, long = failed.isNotEmpty())
         }
 
         /** Tests [indices] with the configured concurrency, then runs [onAllDone] on the main thread. */
@@ -236,7 +269,7 @@ object XraySettingsDialog {
 
         fun updateSubs(ids: List<String>) {
             if (ids.isEmpty()) {
-                Toast.makeText(context, "没有可更新的订阅", Toast.LENGTH_SHORT).show()
+                ui.toast("没有可更新的订阅")
                 return
             }
             status = "正在更新订阅…"
@@ -248,7 +281,7 @@ object XraySettingsDialog {
                     status = ""
                     val ok = results.mapNotNull { it.getOrNull() }
                     val failed = results.mapNotNull { it.exceptionOrNull()?.message }
-                    Toast.makeText(context, (ok + failed.map { "失败：$it" }).joinToString("\n"), Toast.LENGTH_LONG).show()
+                    ui.toast((ok + failed.map { "失败：$it" }).joinToString("\n"), long = true)
                     refresh()
                     val core = XrayController.core(settings)
                     if (!core.autoTestAfterUpdate) return@post
@@ -266,7 +299,7 @@ object XraySettingsDialog {
                                 selected = current?.let { nodes.indexOf(it) }?.coerceAtLeast(0) ?: 0
                                 save()
                                 saveSubs()
-                                Toast.makeText(context, "已删除 ${bad.size} 个不通的节点", Toast.LENGTH_SHORT).show()
+                                ui.toast("已删除 ${bad.size} 个不通的节点")
                             }
                         }
                         if (core.autoSortAfterTest) sortAt(nodes.indices.filter { nodes[it] in links }) else refresh()
@@ -288,87 +321,132 @@ object XraySettingsDialog {
             val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
             val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
             when {
-                text.isBlank() -> Toast.makeText(context, "剪贴板是空的", Toast.LENGTH_SHORT).show()
+                text.isBlank() -> ui.toast("剪贴板是空的")
                 XrayProfiles.looksLikeSubscription(text) -> addSubscription(text)
                 else -> addLinks(text)
             }
         }
 
-        fun row(index: Int, link: String): View {
-            val isSelected = index == selected
-            val bar = View(context).apply { setBackgroundColor(if (isSelected) accent else Color.TRANSPARENT) }
-            val name = TextView(context).apply {
-                text = XrayConfig.nameOf(link)
-                textSize = 16f
-                setTextColor(textPrimary)
-                if (isSelected) setTypeface(typeface, Typeface.BOLD)
-                isSingleLine = true
+        fun generateWarp() {
+            ui.confirm(
+                "向 Cloudflare 注册一个免费 WARP 设备，用 MASQUE（HTTP/3）连接。" +
+                    "需要同意 Cloudflare 的服务条款（cloudflare.com/application/terms）。" +
+                    (if (XrayController.isRunning) "注册请求经当前节点发出。" else "注册请求直连发出，国内可能连不上；可以先开一个能用的节点。"),
+                "同意并生成",
+                title = "生成 WARP 节点",
+            ) {
+                status = "正在注册 WARP…"
+                refresh()
+                pool.execute {
+                    val result = runCatching { WarpRegistrar.registerMasque { m, u, h, b -> XrayController.fetch(m, u, h, b) } }
+                    main.post {
+                        status = ""
+                        result.fold(
+                            onSuccess = { addLinks(it) },
+                            onFailure = { ui.toast("生成失败：" + (it.message ?: it.javaClass.simpleName), long = true) },
+                        )
+                        refresh()
+                    }
+                }
             }
-            val sub = TextView(context).apply {
-                text = describe(link)
-                textSize = 12f
-                setTextColor(textSecondary)
-                isSingleLine = true
+        }
+
+        fun showSubscriptionList() {
+            XrayProfilePages.showSubscriptions(
+                context,
+                onUpdate = { updateSubs(listOf(it)) },
+                onAdd = { addSubscription() },
+                onChanged = {
+                    reload()
+                    refresh()
+                    if (settings.goxXrayEnabled) applyNow()
+                },
+            )
+        }
+
+        fun nodeCard(index: Int, link: String): View {
+            val isSelected = index == selected
+            val composite = XrayProfiles.isComposite(link)
+            val fg = if (isSelected) ui.onPrimaryContainer else ui.onSurface
+            val radio = View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    if (isSelected) setColor(ui.primary) else setStroke(dp(2), ui.outlineVariant)
+                }
             }
             val texts = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(10), dp(4), dp(10))
-                addView(name)
-                addView(sub)
+                addView(ui.text(XrayConfig.nameOf(link), 15.5f, fg, bold = isSelected).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })
+                addView(ui.text(describe(link), 12.5f, if (isSelected) ColorUtils.setAlphaComponent(fg, 0xB0) else ui.onSurfaceVariant).apply {
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(2), 0, 0)
+                })
             }
-            val delay = TextView(context).apply {
-                val value = latency[link].orEmpty()
-                text = value
-                textSize = 13f
-                setTextColor(if (value.endsWith(" ms")) green else if (value == "…") textSecondary else red)
-                maxWidth = dp(110)
-                maxLines = 2
-                gravity = Gravity.END
+            val value = latency[link].orEmpty()
+            val delay = when {
+                value.isEmpty() -> null
+                value == "…" -> ui.pill("测速中", ui.onSurfaceVariant)
+                value.endsWith(" ms") -> ui.pill(value, ui.success)
+                else -> ui.pill(value.take(14), ui.error)
             }
-            val more = TextView(context).apply {
-                text = "⋮"
-                textSize = 22f
-                setTextColor(textSecondary)
-                setPadding(dp(12), dp(4), dp(12), dp(4))
-                setOnClickListener { anchor ->
-                    PopupMenu(context, anchor).apply {
-                        menu.add(0, 1, 0, "编辑")
-                        menu.add(0, 2, 0, "编辑链接")
-                        menu.add(0, 3, 0, "复制链接")
-                        menu.add(0, 4, 0, "测速")
-                        menu.add(0, 5, 0, "删除")
-                        setOnMenuItemClickListener { item ->
-                            when (item.itemId) {
-                                1 -> XrayNodeEditor.edit(context, link) { replace(index, it) }
-                                2 -> XrayNodeEditor.editRaw(context, link) { replace(index, it) }
-                                3 -> copy(context, link)
-                                4 -> { testNode(link, index); refresh() }
-                                5 -> MaterialAlertDialogBuilder(context)
-                                    .setMessage("删除节点“${XrayConfig.nameOf(link)}”？")
-                                    .setNegativeButton(android.R.string.cancel, null)
-                                    .setPositiveButton("删除") { _, _ -> delete(index) }
-                                    .show()
-                            }
-                            true
-                        }
-                    }.show()
-                }
+            val more = ui.iconButton(iconsR.drawable.mozac_ic_ellipsis_vertical_24, "更多", if (isSelected) fg else ui.onSurfaceVariant) { anchor ->
+                ui.menu(
+                    anchor,
+                    listOf(
+                        "编辑" to { XrayNodeEditor.edit(context, link) { replace(index, it) } },
+                        if (composite) null else "编辑链接" to { XrayNodeEditor.editRaw(context, link) { replace(index, it) } },
+                        "复制链接" to { copy(context, link) },
+                        if (composite) null else "测速" to { testNode(link, index); refresh() },
+                        "删除" to {
+                            ui.confirm("删除节点“${XrayConfig.nameOf(link)}”？", "删除") { delete(index) }
+                        },
+                    ),
+                )
             }
             return LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                addView(bar, LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT))
+                minimumHeight = dp(64)
+                setPadding(dp(16), dp(8), dp(4), dp(8))
+                background = ui.ripple(ui.rounded(if (isSelected) ui.primaryContainer else ui.containerLow, 18), 18)
+                addView(radio, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(14) })
                 addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(delay)
+                delay?.let { addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }) }
                 addView(more)
-                isClickable = true
-                setBackgroundResource(selectableBackground(context))
                 setOnClickListener { select(index) }
                 setOnLongClickListener { XrayNodeEditor.edit(context, link) { replace(index, it) }; true }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(16), dp(4), dp(16), dp(4))
+                }
             }
         }
 
-        refresh = {
+        val etRow = ui.row("组网（EasyTier）", "", ImageView(context).apply {
+            setImageResource(iconsR.drawable.mozac_ic_chevron_right_24)
+            imageTintList = android.content.res.ColorStateList.valueOf(ui.onSurfaceVariant)
+        })
+        val etCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ui.ripple(ui.rounded(ui.containerLow, 18), 18)
+            addView(etRow.view, ui.lp)
+            setOnClickListener { EasyTierPage.show(context) { if (open) applyNow() } }
+        }
+
+        fun etSummary(): Pair<String, Int> {
+            val o = EasyTierController.options(settings)
+            val st = EasyTierController.status
+            return when {
+                !o.enabled -> (if (o.networkName.isEmpty()) "未设置 · 让浏览器访问你的 EasyTier 虚拟网" else "未开启 · ${o.networkName}") to ui.onSurfaceVariant
+                EasyTierController.lastError.isNotEmpty() -> "错误：" + EasyTierController.lastError to ui.error
+                !EasyTierController.isRunning -> "正在启动…" to ui.onSurfaceVariant
+                st == null || st.myIpv4.isEmpty() -> "正在连接 ${o.networkName}…" to ui.warning
+                else -> "已连接 · 本机 ${st.myIpv4.substringBefore('/')} · ${st.peers.count { !it.isLocal }} 台设备" to ui.success
+            }
+        }
+
+        refresh = refresh@{
+            if (!open) return@refresh
             tabs.removeAllViews()
             val groups = buildList {
                 add("" to "全部")
@@ -377,242 +455,157 @@ object XraySettingsDialog {
             }
             tabScroll.visibility = if (subs.isEmpty()) View.GONE else View.VISIBLE
             groups.forEach { (id, label) ->
-                tabs.addView(TextView(context).apply {
-                    text = label
-                    textSize = 14f
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
-                    setTextColor(if (id == tab) Color.WHITE else textPrimary)
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(16).toFloat()
-                        setColor(if (id == tab) accent else Color.argb(0x18, 0x80, 0x80, 0x80))
-                    }
-                    setOnClickListener {
+                ui.addChip(
+                    tabs,
+                    ui.chip(label, id == tab, onClick = {
                         tab = id
                         refresh()
-                    }
-                    setOnLongClickListener {
-                        subs.firstOrNull { it.id == id }?.let { updateSubs(listOf(it.id)) }
-                        true
-                    }
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
-                })
+                    }, onLongClick = subs.firstOrNull { it.id == id }?.let { s -> { updateSubs(listOf(s.id)) } }),
+                )
             }
             list.removeAllViews()
+            val (etText, etColor) = etSummary()
+            etRow.summary(etText)
+            etRow.summary.setTextColor(etColor)
+            list.addView(etCard, ui.lp.apply { setMargins(dp(16), dp(4), dp(16), dp(8)) })
+
             subs.firstOrNull { it.id == tab }?.let { sub ->
-                list.addView(TextView(context).apply {
-                    text = XrayProfilePages.summary(sub) + "\n长按上方标签更新这个订阅"
-                    textSize = 12f
-                    setTextColor(textSecondary)
-                    setPadding(dp(16), dp(4), dp(16), dp(4))
-                })
+                list.addView(
+                    LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(28), dp(4), dp(16), dp(4))
+                        addView(ui.text(XrayProfilePages.summary(sub), 12.5f, ui.onSurfaceVariant), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        addView(ui.textButton("更新") { updateSubs(listOf(sub.id)) })
+                    },
+                    ui.lp,
+                )
             }
             if (nodes.isEmpty()) {
-                list.addView(TextView(context).apply {
-                    text = "还没有节点。\n复制分享链接（vless/vmess/trojan/ss/hysteria2/socks/http/wireguard/masque）、WireGuard 配置文件或订阅内容，点右上角 ＋ →“从剪贴板导入”。"
-                    setTextColor(textSecondary)
-                    setPadding(dp(20), dp(24), dp(20), dp(24))
-                })
+                list.addView(
+                    LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        setPadding(dp(24), dp(32), dp(24), dp(24))
+                        addView(ui.text("还没有节点", 18f, bold = true))
+                        addView(ui.text(
+                            "复制分享链接（vless、vmess、trojan、ss、hysteria2、socks、http、wireguard、masque）、WireGuard 配置或订阅地址，然后点下面的按钮。",
+                            13.5f, ui.onSurfaceVariant,
+                        ).apply {
+                            gravity = Gravity.CENTER
+                            setPadding(0, dp(8), 0, dp(16))
+                        })
+                        addView(ui.textButton("从剪贴板导入", filled = true) { importClipboard() })
+                        addView(ui.textButton("手动添加") { XrayNodeEditor.add(context) { addLinks(it) } })
+                    },
+                    ui.lp,
+                )
             }
-            visible().forEach { index ->
-                val link = nodes[index]
-                list.addView(row(index, link))
-                list.addView(View(context).apply { setBackgroundColor(Color.argb(0x22, 0x80, 0x80, 0x80)) },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
-            }
+            visible().forEach { index -> list.addView(nodeCard(index, nodes[index])) }
+
             val on = settings.goxXrayEnabled
-            statusText.text =
+            val etOn = EasyTierController.isEnabled(settings)
+            val link = XrayController.wantedLink(settings)
+            val error = XrayController.lastError.takeIf { link != null && it.isNotEmpty() }
+            val (title, detail, color) =
                 when {
-                    status.isNotEmpty() -> status
-                    !on -> "未启动"
-                    XrayController.lastError.isNotEmpty() -> "错误：" + XrayController.lastError
-                    XrayController.isRunning -> "已连接，点击测试连接"
-                    else -> "未运行"
+                    status.isNotEmpty() -> Triple(status, "", ui.warning)
+                    error != null -> Triple("出错了", error + "\n点这里查看诊断", ui.error)
+                    !on -> Triple("未启动", if (etOn) "组网照常工作，其他网站直连" else "点右边的按钮启动", ui.outlineVariant)
+                    !XrayController.isRunning -> Triple("未运行", "", ui.error)
+                    else -> Triple("已连接", XrayController.selectedNode(settings)?.let { XrayConfig.nameOf(it) + " · 点这里测试连接" } ?: "", ui.success)
                 }
-            toggle.text = if (on) "■" else "▶"
-            toggle.background = GradientDrawable().apply {
+            statusTitle.text = title
+            statusDetail.text = detail
+            statusDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
+            dot.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (on) accent else Color.GRAY)
+                setColor(color)
             }
+            playIcon.playing = on
+            playIcon.invalidateSelf()
+            toggle.background = ui.ripple(GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(if (on) ui.primary else ColorUtils.blendARGB(ui.primary, ui.surface, 0.15f))
+            }, 18)
         }
 
-        statusText.setOnClickListener {
+        statusArea.setOnClickListener {
+            if (XrayController.lastError.isNotEmpty() && XrayController.wantedLink(settings) != null) return@setOnClickListener showDiagnostics(context)
             val link = XrayController.selectedNode(settings) ?: return@setOnClickListener
             if (!settings.goxXrayEnabled || !XrayController.isRunning) return@setOnClickListener
             status = "正在测试…"
             refresh()
             testNode(link, selected) { result: String ->
-                status = if (result.endsWith(" ms")) "连接成功：延时 $result" else "连接失败：$result"
+                status = ""
+                ui.toast(if (result.endsWith(" ms")) "连接成功，延迟 $result" else "连接失败：$result", long = !result.endsWith(" ms"))
             }
         }
+        statusArea.setOnLongClickListener { showDiagnostics(context); true }
         toggle.setOnClickListener {
             if (!settings.goxXrayEnabled && nodes.isEmpty()) {
-                Toast.makeText(context, "先添加一个节点", Toast.LENGTH_SHORT).show()
+                ui.toast("先添加一个节点")
                 return@setOnClickListener
             }
             settings.goxXrayEnabled = !settings.goxXrayEnabled
             applyNow()
         }
 
-        fun barButton(label: String, onClick: (View) -> Unit) = TextView(context).apply {
-            text = label
-            textSize = 22f
-            setTextColor(textPrimary)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setBackgroundResource(selectableBackground(context))
-            setOnClickListener(onClick)
+        page.action(iconsR.drawable.mozac_ic_plus_24, "添加") { anchor ->
+            ui.menu(
+                anchor,
+                listOf(
+                    "从剪贴板导入" to { importClipboard() },
+                    "手动添加节点" to { XrayNodeEditor.add(context) { addLinks(it) } },
+                    "添加订阅" to { addSubscription() },
+                    "添加策略组（自动选节点）" to { XrayProfilePages.editGroup(context, null) { addLinks(it) } },
+                    "添加链式代理" to { XrayProfilePages.editChain(context, null) { addLinks(it) } },
+                    "生成 WARP 节点（MASQUE）" to { generateWarp() },
+                ),
+            )
         }
-        val topBar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            addView(barButton("←") { dialog.dismiss() })
-            addView(TextView(context).apply {
-                text = "Xray 代理"
-                textSize = 20f
-                setTextColor(textPrimary)
-                setPadding(dp(8), 0, 0, 0)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(barButton("＋") { anchor ->
-                PopupMenu(context, anchor).apply {
-                    menu.add(0, 100, 0, "从剪贴板导入")
-                    NodeLink.PROTOCOLS.values.forEachIndexed { i, label -> menu.add(0, 200 + i, 0, "手动添加 $label") }
-                    menu.add(0, 300, 0, "手动添加（链接或 JSON）")
-                    menu.add(0, 400, 0, "生成 WARP 节点（MASQUE）")
-                    menu.add(0, 500, 0, "添加订阅")
-                    menu.add(0, 600, 0, "添加策略组（自动选节点）")
-                    menu.add(0, 700, 0, "添加链式代理")
-                    setOnMenuItemClickListener { item ->
-                        when (item.itemId) {
-                            100 -> importClipboard()
-                            300 -> XrayNodeEditor.editRaw(context, "") { addLinks(it) }
-                            500 -> addSubscription()
-                            600 -> XrayProfilePages.editGroup(context, null) { addLinks(it) }
-                            700 -> XrayProfilePages.editChain(context, null) { addLinks(it) }
-                            400 -> MaterialAlertDialogBuilder(context)
-                                .setTitle("生成 WARP 节点")
-                                .setMessage(
-                                    "向 Cloudflare 注册一个免费 WARP 设备，用 MASQUE（HTTP/3）连接。" +
-                                        "需要同意 Cloudflare 的服务条款（cloudflare.com/application/terms）。" +
-                                        (if (XrayController.isRunning) "注册请求经当前节点发出。" else "注册请求直连发出，国内可能连不上；可以先开一个能用的节点。"),
-                                )
-                                .setNegativeButton(android.R.string.cancel, null)
-                                .setPositiveButton("同意并生成") { _, _ ->
-                                    status = "正在注册 WARP…"
-                                    refresh()
-                                    pool.execute {
-                                        val result = runCatching {
-                                            WarpRegistrar.registerMasque { m, u, h, b -> XrayController.fetch(m, u, h, b) }
-                                        }
-                                        main.post {
-                                            status = ""
-                                            result.fold(
-                                                onSuccess = { addLinks(it) },
-                                                onFailure = { Toast.makeText(context, "生成失败：" + (it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show() },
-                                            )
-                                            refresh()
-                                        }
-                                    }
-                                }
-                                .show()
-                            else -> XrayNodeEditor.addProtocol(context, NodeLink.PROTOCOLS.keys.elementAt(item.itemId - 200)) { addLinks(it) }
-                        }
-                        true
-                    }
-                }.show()
-            })
-            addView(barButton("⋮") { anchor ->
-                PopupMenu(context, anchor).apply {
-                    menu.add(0, 1, 0, "测试全部节点延迟")
-                    menu.add(0, 2, 0, "按延迟排序")
-                    menu.add(0, 6, 0, "更新订阅")
-                    menu.add(0, 7, 0, "订阅分组")
-                    menu.add(0, 3, 0, "路由设置")
-                    menu.add(0, 5, 0, "设置（分片、Mux、DNS、测速）")
-                    menu.add(0, 4, 0, "诊断")
-                    setOnMenuItemClickListener { item ->
-                        when (item.itemId) {
-                            1 -> testMany(visible().filter { !XrayProfiles.isComposite(nodes[it]) })
-                            2 -> sortAt(visible())
-                            6 -> updateSubs(
-                                if (subs.any { it.id == tab }) listOf(tab) else subs.filter { it.enabled }.map { it.id },
-                            )
-                            7 -> XrayProfilePages.showSubscriptions(
-                                context,
-                                onUpdate = { updateSubs(listOf(it)) },
-                                onAdd = { addSubscription() },
-                                onChanged = {
-                                    reload()
-                                    refresh()
-                                    if (settings.goxXrayEnabled) applyNow()
-                                },
-                            )
-                            3 -> XrayRoutingPage.show(context) { if (settings.goxXrayEnabled) applyNow() }
-                            4 -> showDiagnostics(context)
-                            5 -> XrayCorePage.show(context) { if (settings.goxXrayEnabled) applyNow() }
-                        }
-                        true
-                    }
-                }.show()
-            })
+        page.action(iconsR.drawable.mozac_ic_ellipsis_vertical_24, "更多") { anchor ->
+            ui.menu(
+                anchor,
+                listOf(
+                    "测试全部节点延迟" to { testMany(visible().filter { !XrayProfiles.isComposite(nodes[it]) }) },
+                    "按延迟排序" to { sortAt(visible()) },
+                    "更新订阅" to { updateSubs(if (subs.any { it.id == tab }) listOf(tab) else subs.filter { it.enabled }.map { it.id }) },
+                    "订阅管理" to { showSubscriptionList() },
+                    "路由设置" to { XrayRoutingPage.show(context) { if (XrayController.wantedLink(settings) != null) applyNow() } },
+                    "组网（EasyTier）" to { EasyTierPage.show(context) { if (open) applyNow() } },
+                    "高级设置（分片、Mux、DNS、测速）" to { XrayCorePage.show(context) { if (XrayController.wantedLink(settings) != null) applyNow() } },
+                    "诊断" to { showDiagnostics(context) },
+                ),
+            )
         }
-        val bottomBar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), dp(16), dp(12))
-            addView(statusText, LinearLayout.LayoutParams(0, dp(48), 1f))
-            addView(toggle, LinearLayout.LayoutParams(dp(56), dp(56)))
-        }
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(tabScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(ScrollView(context).apply { addView(list) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            addView(bottomBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            setOnApplyWindowInsetsListener { v, insets ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                } else {
-                    @Suppress("DEPRECATION")
-                    v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+
+        // While the page is open, keep the EasyTier status fresh.
+        fun poll() {
+            if (!open) return
+            if (EasyTierController.isEnabled(settings)) {
+                pool.execute {
+                    runCatching { EasyTierController.refresh(app) }
+                    main.post { refresh() }
                 }
-                insets
             }
+            main.postDelayed({ poll() }, 4_000)
+        }
+        page.onClosed = {
+            open = false
+            onSaved()
         }
         refresh()
-        dialog.setContentView(root)
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(bg))
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        dialog.setOnDismissListener { onSaved() }
-        dialog.show()
-    }
-
-    internal fun color(context: Context, attr: Int, fallback: Int): Int {
-        val value = TypedValue()
-        if (!context.theme.resolveAttribute(attr, value, true)) return fallback
-        return if (value.resourceId != 0) {
-            runCatching { context.getColorStateList(value.resourceId).defaultColor }.getOrDefault(fallback)
-        } else {
-            value.data
-        }
-    }
-
-    internal fun selectableBackground(context: Context): Int {
-        val value = TypedValue()
-        context.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
-        return value.resourceId
+        page.show()
+        poll()
     }
 
     /** Valid links from pasted text: one per line, or a base64 subscription body. */
     fun parseImport(text: String): Pair<List<String>, List<String>> = XrayProfiles.parseImport(text)
 
-    private fun copy(context: Context, text: String) {
+    internal fun copy(context: Context, text: String, label: String = "proxy node") {
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-            .setPrimaryClip(ClipData.newPlainText("Xray node", text))
+            .setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
     }
 
@@ -623,11 +616,12 @@ object XraySettingsDialog {
             val pad = (20 * context.resources.displayMetrics.density).toInt()
             setPadding(pad, pad / 2, pad, 0)
             textSize = 12f
+            typeface = android.graphics.Typeface.MONOSPACE
         }
         val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Xray 诊断")
+            .setTitle("诊断")
             .setView(ScrollView(context).apply { addView(text) })
-            .setPositiveButton("复制") { _, _ -> copy(context, text.text.toString()) }
+            .setPositiveButton("复制") { _, _ -> copy(context, text.text.toString(), "diagnostics") }
             .setNegativeButton("关闭", null)
             .show()
         val app = context.applicationContext

@@ -6,16 +6,8 @@ package org.mozilla.fenix.goxray
 
 import android.content.Context
 import android.content.DialogInterface
-import android.graphics.Color
-import android.text.InputType
 import android.view.View
-import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
@@ -88,7 +80,10 @@ object XrayNodeEditor {
         node[NAME] = node.name
         node[HOST] = node.host
         node[PORT] = node.port.toString()
-        val f = Form(context, node)
+        val ui = ProxyUi(context)
+        val page = ui.Page(if (node.name.isBlank()) "编辑节点" else node.name)
+        val banner = ui.banner(page.content)
+        val f = Form(ui, page, node)
         val stream = scheme in setOf("vless", "vmess", "trojan")
         val net = { f.v("type").ifBlank { "tcp" } }
         val sec = { f.v("security") }
@@ -174,66 +169,55 @@ object XrayNodeEditor {
         if (kept.isNotEmpty()) {
             f.note("其他参数（原样保留）：" + kept.joinToString(", ") { "$it=${node[it]}" })
         }
-        val error = f.note("").apply { setTextColor(Color.rgb(0xC6, 0x28, 0x28)); visibility = View.GONE }
         f.update()
+        val start = f.snapshot()
 
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(if (node.name.isBlank()) "编辑节点" else node.name)
-            .setView(ScrollView(context).apply { addView(f.layout) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton("保存", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                f.write()
-                node.name = node.fields.remove(NAME).orEmpty()
-                node.host = node.fields.remove(HOST).orEmpty().removePrefix("[").removeSuffix("]")
-                val port = node.fields.remove(PORT)?.toIntOrNull()
-                val problem =
-                    when {
-                        node.host.isBlank() -> "地址不能为空"
-                        port == null || port !in 1..65535 -> "端口无效"
-                        scheme in setOf("vless", "vmess") && node[NodeLink.ID].isBlank() -> "用户 ID 不能为空"
-                        scheme in setOf("trojan", "hysteria2", "ss") && node[NodeLink.PASSWORD].isBlank() -> "密码不能为空"
-                        scheme == "wireguard" && (node[NodeLink.SECRET].isBlank() || node["publickey"].isBlank()) -> "私钥和对端公钥不能为空"
-                        else -> null
-                    }
-                val link = if (problem == null) {
-                    node.port = port!!
-                    NodeLink.toLink(node)
-                } else {
-                    null
+        page.textAction("保存") {
+            f.write()
+            node.name = node.fields.remove(NAME).orEmpty()
+            node.host = node.fields.remove(HOST).orEmpty().removePrefix("[").removeSuffix("]")
+            val port = node.fields.remove(PORT)?.toIntOrNull()
+            val problem =
+                when {
+                    node.host.isBlank() -> "地址不能为空"
+                    port == null || port !in 1..65535 -> "端口无效"
+                    scheme in setOf("vless", "vmess") && node[NodeLink.ID].isBlank() -> "用户 ID 不能为空"
+                    scheme in setOf("trojan", "hysteria2", "ss") && node[NodeLink.PASSWORD].isBlank() -> "密码不能为空"
+                    scheme == "wireguard" && (node[NodeLink.SECRET].isBlank() || node["publickey"].isBlank()) -> "私钥和对端公钥不能为空"
+                    else -> null
                 }
-                val message = problem ?: runCatching { XrayConfig.outbound(link!!) }.exceptionOrNull()?.let { it.message ?: it.toString() }
-                if (message != null) {
-                    // Put the pseudo fields back so the next attempt starts from the same state.
-                    node[NAME] = node.name
-                    node[HOST] = node.host
-                    node[PORT] = port?.toString().orEmpty()
-                    error.text = message
-                    error.visibility = View.VISIBLE
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
-                onDone(link!!)
+            val link = if (problem == null) {
+                node.port = port!!
+                NodeLink.toLink(node)
+            } else {
+                null
             }
+            val message = problem ?: runCatching { XrayConfig.outbound(link!!) }.exceptionOrNull()?.let { it.message ?: it.toString() }
+            if (message != null) {
+                // Put the pseudo fields back so the next attempt starts from the same state.
+                node[NAME] = node.name
+                node[HOST] = node.host
+                node[PORT] = port?.toString().orEmpty()
+                banner.showBanner(message)
+                page.scrollToTop()
+                ui.toast(message)
+                return@textAction
+            }
+            page.close()
+            onDone(link!!)
         }
-        dialog.show()
+        page.onCloseRequest = { XrayRoutingPage.confirmDiscard(ui, page, f.snapshot() != start) }
+        page.show()
     }
 
     /** Plain text editor for a share link or an outbound JSON. */
     fun editRaw(context: Context, link: String, onDone: (String) -> Unit) {
-        val input = EditText(context).apply {
-            hint = "分享链接或 Xray outbound JSON"
-            setText(link)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            minLines = 3
-        }
+        val ui = ProxyUi(context)
         val box = LinearLayout(context).apply {
-            val pad = (20 * context.resources.displayMetrics.density).toInt()
-            setPadding(pad, 0, pad, 0)
-            addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            orientation = LinearLayout.VERTICAL
+            setPadding(ui.dp(8), ui.dp(8), ui.dp(8), 0)
         }
+        val field = ui.field(box, "分享链接或 outbound JSON", link, "vless://… 或 {\"protocol\": …}", ProxyUi.Kind.MULTI)
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(if (link.isEmpty()) "添加节点" else "编辑链接")
             .setView(box)
@@ -242,10 +226,10 @@ object XrayNodeEditor {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val text = input.text.toString().trim()
+                val text = field.value
                 val error = runCatching { XrayConfig.outbound(if (text.startsWith("{")) text else text.lines().first()) }.exceptionOrNull()
                 if (text.isEmpty() || error != null) {
-                    input.error = error?.message ?: "不能为空"
+                    field.error(error?.message ?: "不能为空")
                     return@setOnClickListener
                 }
                 dialog.dismiss()
@@ -255,53 +239,30 @@ object XrayNodeEditor {
         dialog.show()
     }
 
-    /** Builds labelled rows bound to [node] fields; rows hide themselves when their condition is false. */
-    private class Form(private val context: Context, private val node: NodeLink.Node) {
-        private val density = context.resources.displayMetrics.density
-        val layout = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (20 * density).toInt()
-            setPadding(pad, pad / 4, pad, pad / 2)
-        }
-        private val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    /** Builds labelled rows bound to [node] fields in cards; rows hide themselves when their condition is false. */
+    private class Form(private val ui: ProxyUi, private val page: ProxyUi.Page, private val node: NodeLink.Node) {
         private class Row(val key: String, val view: View, val visible: () -> Boolean, val value: () -> String)
         private val rows = mutableListOf<Row>()
-        private val headers = mutableListOf<Pair<TextView, List<Row>>>()
+        private val sections = mutableListOf<Pair<LinearLayout, List<Row>>>()
         private var section = mutableListOf<Row>()
+        private var card: LinearLayout = ui.section(page.content, null).also { sections += it to section }
         val keys: Set<String> get() = rows.map { it.key }.toSet()
 
         /** Current value of [key]: the visible control's value, else the stored one. */
         fun v(key: String): String = rows.firstOrNull { it.key == key && it.visible() }?.value?.invoke() ?: node[key]
 
         fun header(text: String) {
-            val view = TextView(context).apply {
-                this.text = text
-                setPadding(0, (14 * density).toInt(), 0, (2 * density).toInt())
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            // An empty first card is dropped once a titled one starts.
+            if (sections.size == 1 && section.isEmpty() && card.childCount == 0) {
+                page.content.removeView(card)
+                sections.clear()
             }
-            layout.addView(view, lp)
+            card = ui.section(page.content, text)
             section = mutableListOf()
-            headers += view to section
+            sections += card to section
         }
 
-        fun note(text: String): TextView = TextView(context).apply {
-            this.text = text
-            textSize = 12f
-            setPadding(0, (8 * density).toInt(), 0, 0)
-            this@Form.layout.addView(this, lp)
-        }
-
-        private fun row(label: String, control: View): LinearLayout = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, (6 * density).toInt(), 0, 0)
-            addView(TextView(context).apply {
-                text = label
-                textSize = 12f
-                alpha = 0.7f
-            }, lp)
-            addView(control, lp)
-            this@Form.layout.addView(this, lp)
-        }
+        fun note(text: String): TextView = ui.note(text).also { card.addView(it, ui.lp) }
 
         private fun add(key: String, view: View, visible: () -> Boolean, value: () -> String) {
             val r = Row(key, view, visible, value)
@@ -310,38 +271,31 @@ object XrayNodeEditor {
         }
 
         fun text(label: String, key: String, hint: String = "", number: Boolean = false, multi: Boolean = false, visible: () -> Boolean = { true }) {
-            val input = EditText(context).apply {
-                this.hint = hint
-                setText(node[key])
-                textSize = 15f
-                inputType =
-                    when {
-                        number -> InputType.TYPE_CLASS_NUMBER
-                        multi -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                        else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                    }
-                if (!multi) isSingleLine = true else maxLines = 6
+            val kind = when {
+                number -> ProxyUi.Kind.NUMBER
+                multi -> ProxyUi.Kind.MULTI
+                else -> ProxyUi.Kind.TEXT
             }
-            add(key, row(label, input), visible) { input.text.toString().trim() }
+            val field = ui.field(card, label, node[key], hint, kind)
+            add(key, field.view, visible) { field.value }
         }
 
         fun choice(label: String, key: String, options: List<Pair<String, String>>, visible: () -> Boolean = { true }) {
-            val current = node[key]
-            val all = if (options.any { it.first == current }) options else options + (current to current)
-            val spinner = Spinner(context)
-            spinner.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, all.map { it.second })
-            spinner.setSelection(all.indexOfFirst { it.first == current }.coerceAtLeast(0))
-            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = update()
-                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            }
-            add(key, row(label, spinner), visible) { all[spinner.selectedItemPosition.coerceIn(0, all.lastIndex)].first }
+            val choice = ui.choiceRow(card, label, options, node[key]) { update() }
+            add(key, choice.row!!.view, visible) { choice.value }
         }
 
         fun update() {
             rows.forEach { it.view.visibility = if (it.visible()) View.VISIBLE else View.GONE }
-            headers.forEach { (h, list) -> h.visibility = if (list.isEmpty() || list.any { it.visible() }) View.VISIBLE else View.GONE }
+            sections.forEach { (c, list) ->
+                val show = list.isEmpty() || list.any { it.visible() }
+                c.visibility = if (show) View.VISIBLE else View.GONE
+                (c.tag as? View)?.visibility = c.visibility
+            }
         }
+
+        /** Values of all visible rows, to tell whether anything changed. */
+        fun snapshot(): List<String> = rows.filter { it.visible() }.map { it.key + "=" + it.value() }
 
         /** Writes visible rows into the node; known fields whose rows are all hidden are removed. */
         fun write() {

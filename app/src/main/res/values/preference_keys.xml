@@ -296,6 +296,7 @@
     <string name="pref_key_gox_xray_core" translatable="false">pref_key_gox_xray_core</string>
     <string name="pref_key_gox_xray_subs" translatable="false">pref_key_gox_xray_subs</string>
     <string name="pref_key_gox_xray_domain_strategy" translatable="false">pref_key_gox_xray_domain_strategy</string>
+    <string name="pref_key_gox_easytier" translatable="false">pref_key_gox_easytier</string>
 
     <!-- Tracking Protection Settings -->
     <string name="pref_key_etp_learn_more" translatable="false">pref_key_etp_learn_more</string>

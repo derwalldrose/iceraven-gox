@@ -4,323 +4,169 @@
 
 package org.mozilla.fenix.goxray
 
-import android.app.Dialog
 import android.content.Context
-import android.content.DialogInterface
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.os.Build
-import android.text.InputType
 import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.Window
-import android.view.WindowInsets
-import android.widget.ArrayAdapter
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.PopupMenu
-import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.TextView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.ext.components
 
 /**
- * v2rayNG-style routing page: domain strategy, the ordered rule list (tick to enable, tap to edit,
- * ⋮ to move or delete), presets, plus DoH and the per-site lists. Saved when the page closes.
+ * v2rayNG-style routing page: domain strategy, the ordered rule list (switch to enable, tap to
+ * edit, ⋮ to move or delete), presets, plus the per-site lists. Saved when the page closes.
  */
 object XrayRoutingPage {
     @Suppress("LongMethod")
     fun show(context: Context, onSaved: () -> Unit) {
         val settings = context.components.settings
-        val density = context.resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
-        val bg = XraySettingsDialog.color(context, android.R.attr.colorBackground, Color.WHITE)
-        val textPrimary = XraySettingsDialog.color(context, android.R.attr.textColorPrimary, Color.BLACK)
-        val textSecondary = XraySettingsDialog.color(context, android.R.attr.textColorSecondary, Color.GRAY)
-
+        val ui = ProxyUi(context)
         val rules = XrayController.rules(settings).toMutableList()
-        val before = listOf(XrayRouting.toJson(rules), settings.goxXrayDomainStrategy, settings.goxXrayDirectSites, settings.goxXrayProxySites, settings.goxXrayTcpBridge.toString())
-        val dialog = Dialog(context)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        fun snapshot() = listOf(XrayRouting.toJson(rules), settings.goxXrayDomainStrategy, settings.goxXrayDirectSites, settings.goxXrayProxySites, settings.goxXrayTcpBridge.toString())
+        val before = snapshot()
+        val page = ui.Page("路由设置")
+        val c = page.content
+
+        val strategyCard = ui.section(c, "域名策略")
+        val strategy = ui.choiceRow(strategyCard, "域名策略", XrayRouting.DOMAIN_STRATEGIES.map { it to it }, settings.goxXrayDomainStrategy)
+        strategyCard.addView(ui.note("AsIs：只按域名匹配，最快（v2rayNG 默认）。IPIfNonMatch：域名没匹配上时再查 IP 匹配 geoip，每个新域名要多一次 DNS 查询。"), ui.lp)
+
+        c.addView(ui.text("规则", 13.5f, ui.primary, bold = true).apply { setPadding(ui.dp(28), ui.dp(18), ui.dp(28), ui.dp(2)) }, ui.lp)
+        c.addView(ui.note("从上到下匹配，命中即停；都不命中走代理。组网的虚拟网段总在最前面。").apply { setPadding(ui.dp(28), 0, ui.dp(28), ui.dp(8)) }, ui.lp)
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ui.rounded(ui.containerLow, 20)
+            clipToOutline = true
+            setPadding(0, ui.dp(4), 0, ui.dp(4))
+        }
+        c.addView(list, ui.lp.apply { setMargins(ui.dp(16), 0, ui.dp(16), 0) })
+        val actions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(ui.dp(16), ui.dp(4), ui.dp(16), 0)
+        }
+        c.addView(actions, ui.lp)
+
+        val sites = ui.section(c, "按网站")
+        val direct = ui.field(sites, "总是直连的网站", settings.goxXrayDirectSites, "example.cn, bank.com", ProxyUi.Kind.MULTI, "主菜单里“此网站直连”加到这里；逗号分隔。")
+        val proxy = ui.field(sites, "总是走代理的网站", settings.goxXrayProxySites, "example.com", ProxyUi.Kind.MULTI, "主菜单里“此网站走代理”加到这里。")
+
+        val other = ui.section(c, "其他")
+        val tcpBridge = ui.switchRow(other, "兼容模式", "浏览器经本机端口连代理（socket 文件不通时再开）。DNS 在“高级设置”里。", settings.goxXrayTcpBridge)
+
         lateinit var refresh: () -> Unit
 
-        fun header(text: String) = TextView(context).apply {
-            this.text = text
-            textSize = 13f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(textSecondary)
-            setPadding(dp(16), dp(16), dp(16), dp(4))
-        }
-
-        fun row(index: Int, rule: XrayRouting.Rule): View {
-            val check = CheckBox(context).apply {
+        fun row(index: Int, rule: XrayRouting.Rule) {
+            val switch = MaterialSwitch(context).apply {
                 isChecked = rule.enabled
                 setOnCheckedChangeListener { _, on -> rule.enabled = on }
+                contentDescription = "启用"
             }
-            val texts = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(4), dp(8), dp(4), dp(8))
-                addView(TextView(context).apply {
-                    text = rule.remarks.ifBlank { "未命名规则" }
-                    textSize = 15f
-                    setTextColor(textPrimary)
-                })
-                addView(TextView(context).apply {
-                    text = rule.summary()
-                    textSize = 12f
-                    setTextColor(textSecondary)
-                    maxLines = 2
-                })
+            val more = ui.iconButton(iconsR.drawable.mozac_ic_ellipsis_vertical_24, "更多", ui.onSurfaceVariant) { anchor ->
+                ui.menu(
+                    anchor,
+                    listOf(
+                        "编辑" to { editRule(context, rule) { rules[index] = it; refresh() } },
+                        if (index > 0) "上移" to { rules.add(index - 1, rules.removeAt(index)); refresh() } else null,
+                        if (index < rules.lastIndex) "下移" to { rules.add(index + 1, rules.removeAt(index)); refresh() } else null,
+                        "删除" to { rules.removeAt(index); refresh() },
+                    ),
+                )
             }
-            val more = TextView(context).apply {
-                text = "⋮"
-                textSize = 22f
-                setTextColor(textSecondary)
-                setPadding(dp(12), dp(4), dp(12), dp(4))
-                setOnClickListener { anchor ->
-                    PopupMenu(context, anchor).apply {
-                        menu.add(0, 1, 0, "编辑")
-                        if (index > 0) menu.add(0, 2, 0, "上移")
-                        if (index < rules.lastIndex) menu.add(0, 3, 0, "下移")
-                        menu.add(0, 4, 0, "删除")
-                        setOnMenuItemClickListener { item ->
-                            when (item.itemId) {
-                                1 -> editRule(context, rule) { rules[index] = it; refresh() }
-                                2 -> { rules.add(index - 1, rules.removeAt(index)); refresh() }
-                                3 -> { rules.add(index + 1, rules.removeAt(index)); refresh() }
-                                4 -> { rules.removeAt(index); refresh() }
-                            }
-                            true
-                        }
-                    }.show()
-                }
-            }
-            return LinearLayout(context).apply {
+            val trailing = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), 0, 0, 0)
-                addView(check)
-                addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(switch)
                 addView(more)
-                isClickable = true
-                setBackgroundResource(XraySettingsDialog.selectableBackground(context))
-                setOnClickListener { editRule(context, rule) { rules[index] = it; refresh() } }
             }
-        }
-
-        // Domain strategy
-        val strategy = Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, XrayRouting.DOMAIN_STRATEGIES)
-            setSelection(XrayRouting.DOMAIN_STRATEGIES.indexOf(settings.goxXrayDomainStrategy).coerceAtLeast(0))
-        }
-        val strategyNote = TextView(context).apply {
-            textSize = 12f
-            setTextColor(textSecondary)
-            setPadding(dp(16), 0, dp(16), 0)
-            text = "AsIs：只按域名匹配，最快（v2rayNG 默认）。IPIfNonMatch：域名没匹配上时再查 IP 匹配 geoip，每个新域名要多一次 DNS 查询。"
-        }
-
-        fun field(hint: String, value: String, multi: Boolean = false) = EditText(context).apply {
-            this.hint = hint
-            setText(value)
-            textSize = 14f
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or (if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
-            if (!multi) isSingleLine = true
-        }
-        val direct = field("总是直连的网站（菜单里“此网站直连”），逗号分隔", settings.goxXrayDirectSites, multi = true)
-        val proxy = field("总是走代理的网站（菜单里“此网站走代理”），逗号分隔", settings.goxXrayProxySites, multi = true)
-        val tcpBridge = CheckBox(context).apply {
-            text = "兼容模式：浏览器经本机端口连 Xray（socket 文件不通时再开）"
-            isChecked = settings.goxXrayTcpBridge
+            if (index > 0) ui.divider(list)
+            list.addView(
+                ui.row(rule.remarks.ifBlank { "未命名规则" }, rule.summary(), trailing) { editRule(context, rule) { rules[index] = it; refresh() } }.view,
+                ui.lp,
+            )
         }
 
         refresh = {
             list.removeAllViews()
-            if (rules.isEmpty()) {
-                list.addView(TextView(context).apply {
-                    text = "没有规则：全部走代理。点右上角 ⋮ →“预定义规则”可以导入 v2rayNG 的默认规则。"
-                    setTextColor(textSecondary)
-                    setPadding(dp(16), dp(8), dp(16), dp(8))
-                })
-            }
-            rules.forEachIndexed { i, r -> list.addView(row(i, r)) }
+            if (rules.isEmpty()) list.addView(ui.note("没有规则：全部走代理。点下面的“预设”可以导入 v2rayNG 的默认规则。").apply { setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12)) }, ui.lp)
+            rules.forEachIndexed { i, r -> row(i, r) }
         }
 
-        fun barButton(label: String, onClick: (View) -> Unit) = TextView(context).apply {
-            text = label
-            textSize = 22f
-            setTextColor(textPrimary)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setBackgroundResource(XraySettingsDialog.selectableBackground(context))
-            setOnClickListener(onClick)
-        }
-        val topBar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            addView(barButton("←") { dialog.dismiss() })
-            addView(TextView(context).apply {
-                text = "路由设置"
-                textSize = 20f
-                setTextColor(textPrimary)
-                setPadding(dp(8), 0, 0, 0)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(barButton("＋") { editRule(context, XrayRouting.Rule()) { rules.add(0, it); refresh() } })
-            addView(barButton("⋮") { anchor ->
-                PopupMenu(context, anchor).apply {
-                    XrayRouting.Preset.values().forEachIndexed { i, p -> menu.add(0, i, 0, "预定义规则：" + p.label) }
-                    setOnMenuItemClickListener { item ->
-                        val preset = XrayRouting.Preset.values()[item.itemId]
-                        MaterialAlertDialogBuilder(context)
-                            .setMessage("用“${preset.label}”替换当前所有规则？")
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .setPositiveButton("替换") { _, _ ->
-                                rules.clear()
-                                rules += XrayRouting.preset(preset)
-                                refresh()
-                            }
-                            .show()
-                        true
+        fun choosePreset() {
+            val presets = XrayRouting.Preset.values()
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                .setTitle("预设规则（会替换当前规则）")
+                .setItems(presets.map { it.label }.toTypedArray()) { _, which ->
+                    ui.confirm("用“${presets[which].label}”替换当前所有规则？", "替换") {
+                        rules.clear()
+                        rules += XrayRouting.preset(presets[which])
+                        refresh()
                     }
-                }.show()
-            })
-        }
-
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        val fieldLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(dp(16), 0, dp(16), 0)
-        }
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(header("域名策略"), lp)
-            addView(strategy, fieldLp)
-            addView(strategyNote, lp)
-            addView(header("规则（从上到下匹配，命中即停；都不命中走代理）"), lp)
-            addView(list, lp)
-            addView(header("其他（DNS 在 Xray 设置里）"), lp)
-            addView(direct, fieldLp)
-            addView(proxy, fieldLp)
-            addView(tcpBridge, fieldLp)
-            setPadding(0, 0, 0, dp(24))
-        }
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            addView(topBar, lp)
-            addView(ScrollView(context).apply { addView(content) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            setOnApplyWindowInsetsListener { v, insets ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                } else {
-                    @Suppress("DEPRECATION")
-                    v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
                 }
-                insets
-            }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        actions.addView(ui.textButton("导入预设规则") { choosePreset() })
+        page.action(iconsR.drawable.mozac_ic_plus_24, "添加规则") { editRule(context, XrayRouting.Rule()) { rules.add(0, it); refresh() } }
+
+        page.onClosed = {
+            settings.goxXrayRules = XrayRouting.toJson(rules)
+            settings.goxXrayDomainStrategy = strategy.value.takeIf { it in XrayRouting.DOMAIN_STRATEGIES } ?: XrayRouting.DEFAULT_DOMAIN_STRATEGY
+            settings.goxXrayDirectSites = XrayController.sites(direct.raw).joinToString(", ")
+            settings.goxXrayProxySites = XrayController.sites(proxy.raw).joinToString(", ")
+            settings.goxXrayTcpBridge = tcpBridge.isChecked
+            if (snapshot() != before) onSaved()
         }
         refresh()
-        dialog.setContentView(root)
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(bg))
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        dialog.setOnDismissListener {
-            settings.goxXrayRules = XrayRouting.toJson(rules)
-            settings.goxXrayDomainStrategy = XrayRouting.DOMAIN_STRATEGIES[strategy.selectedItemPosition.coerceIn(0, XrayRouting.DOMAIN_STRATEGIES.lastIndex)]
-            settings.goxXrayDirectSites = XrayController.sites(direct.text.toString()).joinToString(", ")
-            settings.goxXrayProxySites = XrayController.sites(proxy.text.toString()).joinToString(", ")
-            settings.goxXrayTcpBridge = tcpBridge.isChecked
-            val after = listOf(settings.goxXrayRules, settings.goxXrayDomainStrategy, settings.goxXrayDirectSites, settings.goxXrayProxySites, settings.goxXrayTcpBridge.toString())
-            if (after != before) onSaved()
-        }
-        dialog.show()
+        page.show()
     }
 
-    /** Edit one rule, like v2rayNG's rule page. */
+    /** Edit one rule on its own page, like v2rayNG's rule page. */
     @Suppress("LongMethod")
     private fun editRule(context: Context, rule: XrayRouting.Rule, onDone: (XrayRouting.Rule) -> Unit) {
-        val density = context.resources.displayMetrics.density
-        val pad = (20 * density).toInt()
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        val layout = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 4, pad, 0)
-        }
-        fun label(text: String) = layout.addView(TextView(context).apply {
-            this.text = text
-            textSize = 12f
-            alpha = 0.7f
-            setPadding(0, (8 * density).toInt(), 0, 0)
-        }, lp)
-        fun field(title: String, value: String, hint: String = "", multi: Boolean = false): EditText {
-            label(title)
-            return EditText(context).apply {
-                this.hint = hint
-                setText(value)
-                textSize = 14f
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or (if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
-                if (multi) maxLines = 8 else isSingleLine = true
-                layout.addView(this, lp)
-            }
-        }
-        fun choice(title: String, options: List<Pair<String, String>>, value: String): Spinner {
-            label(title)
-            val all = if (options.any { it.first == value }) options else options + (value to value)
-            return Spinner(context).apply {
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, all.map { it.second })
-                setSelection(all.indexOfFirst { it.first == value }.coerceAtLeast(0))
-                tag = all
-                layout.addView(this, lp)
-            }
-        }
-        @Suppress("UNCHECKED_CAST")
-        fun Spinner.value(): String = (tag as List<Pair<String, String>>)[selectedItemPosition].first
+        val ui = ProxyUi(context)
+        val page = ui.Page(if (rule.remarks.isBlank()) "规则" else rule.remarks)
+        val c = page.content
+        val banner = ui.banner(c)
+        val basic = ui.section(c, null)
+        val remarks = ui.field(basic, "备注", rule.remarks)
+        val outbound = ui.choiceRow(basic, "出站", XrayRouting.OUTBOUNDS.toList(), rule.outboundTag)
+        val enabled = ui.switchRow(basic, "启用", null, rule.enabled)
+        val cond = ui.section(c, "条件（至少填一项）")
+        val domain = ui.field(cond, "域名（每行一个）", rule.domain.joinToString("\n"), "geosite:cn\ndomain:example.com\nfull:www.example.com\nkeyword:google", ProxyUi.Kind.MULTI)
+        val ip = ui.field(cond, "IP（每行一个）", rule.ip.joinToString("\n"), "geoip:cn\n1.1.1.1\n10.0.0.0/8", ProxyUi.Kind.MULTI)
+        val port = ui.field(cond, "端口", rule.port, "443 或 1000-2000 或 53,443")
+        val network = ui.choiceRow(cond, "网络", listOf("" to "不限", "tcp" to "tcp", "udp" to "udp", "tcp,udp" to "tcp,udp"), rule.network)
+        val protocol = ui.field(cond, "协议（逗号分隔）", rule.protocol.joinToString(","), "http,tls,quic,bittorrent")
 
-        val remarks = field("备注", rule.remarks)
-        val outbound = choice("出站", XrayRouting.OUTBOUNDS.toList(), rule.outboundTag)
-        val domain = field("域名（每行一个）", rule.domain.joinToString("\n"), "geosite:cn\ndomain:example.com\nfull:www.example.com\nkeyword:google", multi = true)
-        val ip = field("IP（每行一个）", rule.ip.joinToString("\n"), "geoip:cn\n1.1.1.1\n10.0.0.0/8", multi = true)
-        val port = field("端口", rule.port, "443 或 1000-2000 或 53,443")
-        val network = choice("网络", listOf("" to "不限", "tcp" to "tcp", "udp" to "udp", "tcp,udp" to "tcp,udp"), rule.network)
-        val protocol = field("协议（逗号分隔）", rule.protocol.joinToString(","), "http,tls,quic,bittorrent")
-        val enabled = CheckBox(context).apply {
-            text = "启用"
-            isChecked = rule.enabled
-            layout.addView(this, lp)
-        }
-
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(if (rule.remarks.isBlank()) "规则" else rule.remarks)
-            .setView(ScrollView(context).apply { addView(layout) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton("保存", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val edited = XrayRouting.Rule(
-                    remarks = remarks.text.toString().trim(),
-                    outboundTag = outbound.value(),
-                    domain = XrayRouting.split(domain.text.toString()),
-                    ip = XrayRouting.split(ip.text.toString()),
-                    port = port.text.toString().trim().replace(" ", ""),
-                    network = network.value(),
-                    protocol = XrayRouting.split(protocol.text.toString()),
-                    enabled = enabled.isChecked,
-                )
-                if (!edited.hasCondition) {
-                    domain.error = "域名、IP、端口、网络、协议至少填一项"
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
-                onDone(edited)
+        fun current() = XrayRouting.Rule(
+            remarks = remarks.value,
+            outboundTag = outbound.value,
+            domain = XrayRouting.split(domain.raw),
+            ip = XrayRouting.split(ip.raw),
+            port = port.value.replace(" ", ""),
+            network = network.value,
+            protocol = XrayRouting.split(protocol.raw),
+            enabled = enabled.isChecked,
+        )
+        val start = current()
+        page.textAction("保存") {
+            val edited = current()
+            if (!edited.hasCondition) {
+                banner.showBanner("域名、IP、端口、网络、协议至少填一项")
+                page.scrollToTop()
+                return@textAction
             }
+            page.close()
+            onDone(edited)
         }
-        dialog.show()
+        page.onCloseRequest = { confirmDiscard(ui, page, current() != start) }
+        page.show()
+    }
+
+    /** For editors: asks before throwing away changes; returns true when the page may close now. */
+    internal fun confirmDiscard(ui: ProxyUi, page: ProxyUi.Page, changed: Boolean): Boolean {
+        if (!changed) return true
+        ui.confirm("放弃这次的修改？", "放弃") { page.close() }
+        return false
     }
 }

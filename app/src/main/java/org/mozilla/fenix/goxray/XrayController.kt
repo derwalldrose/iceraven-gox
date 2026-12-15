@@ -99,11 +99,19 @@ object XrayController {
         return nodes[settings.goxXraySelected.coerceIn(0, nodes.lastIndex)]
     }
 
-    /** Whether Xray is switched on and has a node to use. */
     /** The routing rules in use: saved ones, or the preset for the old mode setting. */
     fun rules(settings: Settings): List<XrayRouting.Rule> = XrayRouting.load(settings.goxXrayRules, settings.goxXrayMode)
 
+    /** Whether the proxy is switched on and has a node to use. */
     fun isActive(settings: Settings): Boolean = settings.goxXrayEnabled && selectedNode(settings) != null
+
+    /**
+     * What the core should run: the selected node when the proxy is on; with only EasyTier on, a
+     * direct "node" so that just the virtual network goes through EasyTier; null to stop.
+     */
+    fun wantedLink(settings: Settings): String? =
+        (if (settings.goxXrayEnabled) selectedNode(settings) else null)
+            ?: if (EasyTierController.isEnabled(settings)) XrayConfig.DIRECT_LINK else null
 
     /**
      * Starts, restarts or stops Xray to match the settings, then points Gecko at it (or back to
@@ -125,16 +133,28 @@ object XrayController {
     /** Restarts Xray if it should run but is not (killed in the background, crashed). */
     fun ensureRunning(context: Context) {
         val settings = context.components.settings
-        if (isActive(settings) && !isRunning && !starting && pending.get() == 0) {
-            Log.i(TAG, "Xray not running, restarting")
+        if (starting || pending.get() != 0) return
+        if (wantedLink(settings) != null && !isRunning) {
+            Log.i(TAG, "proxy not running, restarting")
             apply(context)
+        } else if (EasyTierController.needsStart(settings)) {
+            // Only EasyTier is down: start it without touching the running core.
+            val app = context.applicationContext
+            io.execute {
+                val port = EasyTierController.socksPort
+                EasyTierController.sync(app)
+                if (port != EasyTierController.socksPort) apply(app)
+            }
         }
     }
 
     private fun applyBlocking(app: Context, onResult: (String?) -> Unit) {
-        stopXray()
         val settings = app.components.settings
-        val link = if (settings.goxXrayEnabled) selectedNode(settings) else null
+        val link = wantedLink(settings)
+        // EasyTier first, while the old core still serves pages: the new config needs its SOCKS port
+        // and routes. It keeps running when only the proxy settings changed.
+        val easyTier = runCatching { EasyTierController.sync(app) }.getOrNull()
+        stopXray()
         val state = app.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
         if (link == null) {
             wanted = false
@@ -156,7 +176,7 @@ object XrayController {
         val bridgeFailure = runCatching { ensureBridges(dir, settings.goxXrayTcpBridge) }.exceptionOrNull()
         setStarting(true)
         val error =
-            (bridgeFailure ?: runCatching { startXray(app, settings, link, dir) }.exceptionOrNull())
+            (bridgeFailure ?: runCatching { startXray(app, settings, link, dir, easyTier) }.exceptionOrNull())
                 ?.let { it.message ?: it.javaClass.simpleName }
         setStarting(false)
         if (error == null) restartsCleared()
@@ -167,14 +187,14 @@ object XrayController {
         val tcp = tcpBridge?.localPort
         // Fail closed: if Xray did not start, Gecko still points at the socket, whose connections then
         // fail with a proxy error instead of silently going direct.
-        geckoTarget = (if (tcp != null) "127.0.0.1:$tcp" else "file://$path") + if (error != null) "（Xray 未运行，网页会打不开）" else ""
+        geckoTarget = (if (tcp != null) "127.0.0.1:$tcp" else "file://$path") + if (error != null) "（代理未运行，网页会打不开）" else ""
         main.post {
             if (tcp != null) GeckoPrefs.useSocksTcp(tcp) else GeckoPrefs.useSocksFile(path)
             onResult(error)
         }
     }
 
-    private fun startXray(app: Context, settings: Settings, link: String, dir: File) {
+    private fun startXray(app: Context, settings: Settings, link: String, dir: File, easyTier: XrayConfig.EasyTierRoute?) {
         killStale(dir)
         val instance =
             launch(
@@ -188,6 +208,7 @@ object XrayController {
                 directSites = sites(settings.goxXrayDirectSites),
                 proxySites = sites(settings.goxXrayProxySites),
                 core = core(settings),
+                easyTier = easyTier,
             )
         process = instance.process
         pidOf(instance.process)?.let { File(dir, "pid").writeText(it.toString()) }
@@ -197,7 +218,7 @@ object XrayController {
         pool.execute {
             val code = runCatching { started.waitFor() }.getOrNull()
             if (myGeneration == generation) {
-                lastError = "Xray 已退出（$code）：" + tail(instance.log)
+                lastError = "代理已退出（$code）：" + tail(instance.log)
                 Log.w(TAG, lastError)
                 scheduleRestart(app)
             }
@@ -227,6 +248,8 @@ object XrayController {
     private fun observeForeground(app: Context) {
         if (observing) return
         observing = true
+        // New devices or subnets in the virtual network: rebuild the config so they are routed.
+        EasyTierController.onRoutesChanged = { if (wantedLink(app.components.settings) != null) apply(app) }
         main.post {
             ProcessLifecycleOwner.get().lifecycle.addObserver(
                 object : DefaultLifecycleObserver {
@@ -348,9 +371,10 @@ object XrayController {
         directSites: List<String> = emptyList(),
         proxySites: List<String> = emptyList(),
         core: XrayCoreOptions = XrayCoreOptions(),
+        easyTier: XrayConfig.EasyTierRoute? = null,
     ): Instance {
         val binary = File(app.applicationInfo.nativeLibraryDir, "libxray.so")
-        require(binary.exists()) { "安装包里没有 Xray（${binary.parent}）" }
+        require(binary.exists()) { "安装包里没有代理核心（${binary.parent}）" }
         copyAssets(app, dir)
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val user = randomHex(8)
@@ -377,6 +401,7 @@ object XrayController {
                     serverHosts = hosts,
                     core = core,
                     members = members,
+                    easyTier = easyTier,
                 ),
             )
         val configFile = File(dir, configName)
@@ -391,10 +416,10 @@ object XrayController {
         val started = builder.start()
         val deadline = System.currentTimeMillis() + STARTUP_TIMEOUT_MS
         while (!canConnect(port)) {
-            if (!started.isAlive) throw IllegalStateException("Xray 启动失败：" + tail(log))
+            if (!started.isAlive) throw IllegalStateException("代理启动失败：" + tail(log))
             if (System.currentTimeMillis() > deadline) {
                 started.destroy()
-                throw IllegalStateException("Xray 启动超时：" + tail(log))
+                throw IllegalStateException("代理启动超时：" + tail(log))
             }
             Thread.sleep(50)
         }
@@ -449,16 +474,24 @@ object XrayController {
     fun diagnose(app: Context): String {
         val settings = app.components.settings
         val lines = mutableListOf<String>()
-        lines += "开关：" + (if (settings.goxXrayEnabled) "开" else "关") + "，节点：" + (selectedNode(settings)?.let { XrayConfig.nameOf(it) } ?: "无")
-        lines += "Xray 进程：" + (if (isRunning) "运行中" else "未运行")
+        lines += "代理开关：" + (if (settings.goxXrayEnabled) "开" else "关") + "，节点：" + (selectedNode(settings)?.let { XrayConfig.nameOf(it) } ?: "无")
+        lines += "代理核心进程：" + (if (isRunning) "运行中" else "未运行") + (wantedLink(settings)?.let { "，使用：" + XrayConfig.nameOf(it) } ?: "")
         val r = running
-        if (r != null) lines += "Xray SOCKS 端口：127.0.0.1:${r.port}（需密码）"
-        lines += "Gecko 代理地址：" + geckoTarget.ifEmpty { "未设置（直连）" }
+        if (r != null) lines += "核心 SOCKS 端口：127.0.0.1:${r.port}（需密码）"
+        lines += "浏览器代理地址：" + geckoTarget.ifEmpty { "未设置（直连）" }
         lines += "socket 文件：" + (if (socketPath.isNotEmpty() && File(socketPath).exists()) "存在" else "不存在")
         lines += "Gecko 经桥发起的连接数：${bridgeConnections.get()}" + bridgeError.takeIf { it.isNotEmpty() }?.let { "，最近错误：$it" }.orEmpty()
         if (lastError.isNotEmpty()) lines += "错误：$lastError"
+        if (EasyTierController.isEnabled(settings)) {
+            val st = EasyTierController.refresh(app)
+            lines += "组网（EasyTier）：" + (if (EasyTierController.isRunning) "运行中，SOCKS 127.0.0.1:${EasyTierController.socksPort}" else "未运行") +
+                (st?.let { "，本机 ${it.myIpv4.ifEmpty { "未分配" }}，${it.peers.count { p -> !p.isLocal }} 台设备" } ?: "")
+            if (EasyTierController.lastError.isNotEmpty()) lines += "组网错误：" + EasyTierController.lastError
+            lines += "组网路由：" + EasyTierController.route(app).cidrs.joinToString(", ").ifEmpty { "（还没有）" }
+            EasyTierController.peerTable(app).takeIf { it.isNotBlank() }?.let { lines += it.trim() }
+        }
         if (r != null && isRunning) {
-            lines += "自检 1（直接连 Xray）：" + selfTest { s ->
+            lines += "自检 1（直接连代理核心）：" + selfTest { s ->
                 Socket().use {
                     it.soTimeout = PROBE_TIMEOUT_MS
                     it.connect(InetSocketAddress("127.0.0.1", r.port), 1000)
@@ -473,7 +506,7 @@ object XrayController {
                 }
             }
             lines += ""
-            lines += "Xray 日志（最后 12 行）："
+            lines += "核心日志（最后 12 行）："
             lines += runCatching { File(r.dir, "config.log").readLines().filter { it.isNotBlank() }.takeLast(12) }.getOrDefault(emptyList())
         }
         return lines.joinToString("\n")

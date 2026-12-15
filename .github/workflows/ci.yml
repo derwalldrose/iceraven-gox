@@ -84,6 +84,37 @@ jobs:
           echo "${GEOSITE_SHA256}  app/src/main/assets/xray/geosite.dat" | sha256sum -c -
           ls -l app/src/main/jniLibs/*/libxray.so app/src/main/assets/xray/
 
+      - name: Bundle EasyTier (sha256-pinned)
+        env:
+          EASYTIER_VERSION: v2.6.4
+          UPX_VERSION: 5.3.1
+          UPX_SHA256: a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad
+        run: |
+          set -euo pipefail
+          # The release binaries are UPX-packed; unpack them so they run like any other executable.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/upx.tar.xz" \
+            "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
+          echo "${UPX_SHA256}  $RUNNER_TEMP/upx.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/upx.tar.xz" -C "$RUNNER_TEMP"
+          upx="$RUNNER_TEMP/upx-${UPX_VERSION}-amd64_linux/upx"
+          base="https://github.com/EasyTier/EasyTier/releases/download/${EASYTIER_VERSION}"
+          fetch() { # arch sha256 abi
+            zip="easytier-linux-$1-${EASYTIER_VERSION}.zip"
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip" "$base/$zip"
+            echo "$2  $RUNNER_TEMP/$zip" | sha256sum -c -
+            rm -rf "$RUNNER_TEMP/et" && mkdir -p "$RUNNER_TEMP/et" app/src/main/jniLibs/$3
+            unzip -q -o "$RUNNER_TEMP/$zip" -d "$RUNNER_TEMP/et"
+            for b in core cli; do
+              "$upx" -q -d "$RUNNER_TEMP/et/easytier-linux-$1/easytier-$b" >/dev/null
+            done
+            install -m 755 "$RUNNER_TEMP/et/easytier-linux-$1/easytier-core" app/src/main/jniLibs/$3/libeasytier.so
+            install -m 755 "$RUNNER_TEMP/et/easytier-linux-$1/easytier-cli" app/src/main/jniLibs/$3/libeasytier_cli.so
+          }
+          fetch aarch64 f533ec25a7ea714e09f645615012200278058525795cc3bb690ff011aec1a70f arm64-v8a
+          fetch x86_64 61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6 x86_64
+          fetch armv7 93b1d2831e45db1fd3ca1d8d68c191b300bd69d331ca1858394a0cf884363cc3 armeabi-v7a
+          ls -l app/src/main/jniLibs/*/libeasytier*.so
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 

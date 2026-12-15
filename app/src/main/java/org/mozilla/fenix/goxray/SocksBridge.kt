@@ -41,7 +41,7 @@ class SocksBridge(
         var xraySocket: Socket? = null
         try {
             acceptGreeting(client, clientOut)
-            val target = upstream() ?: throw IOException("Xray 未运行")
+            val target = upstream() ?: throw IOException("代理未运行")
             val socket = Socket()
             xraySocket = socket
             socket.tcpNoDelay = true

@@ -37,7 +37,19 @@ object XrayConfig {
         val core: XrayCoreOptions = XrayCoreOptions(),
         /** For a policy group or chain [link]: the member nodes (chain: in connection order). */
         val members: List<String> = emptyList(),
+        /** EasyTier's SOCKS5 port and what goes there; null when EasyTier is off. */
+        val easyTier: EasyTierRoute? = null,
     )
+
+    /**
+     * Traffic to [cidrs] and to `<name>.et.net` ([names]: label -> virtual IP) goes to EasyTier's
+     * SOCKS5 server on 127.0.0.1:[socksPort], before any other rule.
+     */
+    data class EasyTierRoute(val socksPort: Int, val cidrs: List<String>, val names: Map<String, String>)
+
+    /** No node: everything that would go through a node goes direct (EasyTier-only mode). */
+    const val DIRECT_LINK = "direct://"
+    const val TAG_EASYTIER = "easytier"
 
     const val DEFAULT_DOH = "https://8.8.8.8/dns-query"
     private const val WARP_ADDRESS_V4 = "172.16.0.2/32"
@@ -52,6 +64,7 @@ object XrayConfig {
     /** A display name for [link]: the `#fragment` of a share link, `ps` of vmess, or host:port. */
     fun nameOf(link: String): String {
         val text = link.trim()
+        if (text == DIRECT_LINK) return "直连"
         runCatching {
             if (text.startsWith("vmess://", true)) {
                 val json = JSONObject(decodeBase64(text.substring(8)))
@@ -104,6 +117,7 @@ object XrayConfig {
                 scheme == "http" || scheme == "https" -> http(parse(text), scheme == "https")
                 scheme == "wireguard" || scheme == "wg" -> wireguard(parse(text))
                 scheme == "masque" -> masque(parse(text))
+                text == DIRECT_LINK -> freedom()
                 else -> throw IllegalArgumentException("不支持的链接类型：${scheme.ifEmpty { "?" }}")
             }
         out.put("tag", "proxy")
@@ -123,12 +137,29 @@ object XrayConfig {
                 .put("skipFallback", true)
                 .put("tag", TAG_DOMESTIC_DNS),
         )
-        dns.put(options.doh.ifBlank { DEFAULT_DOH })
+        if (link.trim() == DIRECT_LINK) {
+            // Without a node the remote DoH would be dialled direct and fail; the direct DNS answers all.
+            dns.getJSONObject(0).remove("domains")
+            dns.getJSONObject(0).remove("skipFallback")
+        } else {
+            dns.put(options.doh.ifBlank { DEFAULT_DOH })
+        }
 
         val rules = JSONArray()
         // Queries of the DNS module itself: the direct DNS goes direct, the remote one through the node.
         rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put(TAG_DOMESTIC_DNS)).put("outboundTag", "direct"))
         rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put(TAG_DNS)).put("outboundTag", "proxy"))
+        // The virtual network comes before everything else, so "private IPs go direct" cannot catch it.
+        options.easyTier?.let { et ->
+            if (et.cidrs.isNotEmpty()) {
+                rules.put(JSONObject().put("type", "field").put("ip", JSONArray(et.cidrs)).put("outboundTag", TAG_EASYTIER))
+            }
+            rules.put(
+                JSONObject().put("type", "field")
+                    .put("domain", JSONArray().put("domain:" + EasyTierOptions.DNS_SUFFIX))
+                    .put("outboundTag", TAG_EASYTIER),
+            )
+        }
         fun rule(tag: String, domains: List<String>) {
             if (domains.isEmpty()) return
             val list = JSONArray()
@@ -164,6 +195,7 @@ object XrayConfig {
         // Domains a rule blocks resolve to loopback, as in v2rayNG.
         options.rules.filter { it.enabled && it.outboundTag == XrayRouting.BLOCK }.flatMap { it.domain }
             .forEach { hosts.put(it, "127.0.0.1") }
+        options.easyTier?.names?.forEach { (label, ip) -> hosts.put("$label.${EasyTierOptions.DNS_SUFFIX}", ip) }
         core.userHosts().forEach { (k, v) -> hosts.put(k, XrayCoreOptions.hostValue(v)) }
         dnsConfig.put("hosts", hosts)
 
@@ -252,6 +284,17 @@ object XrayConfig {
                     .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("domainStrategy", "UseIPv4"))),
             )
             .put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
+        options.easyTier?.let { et ->
+            val server = JSONObject().put("address", "127.0.0.1").put("port", et.socksPort)
+            outbounds.put(
+                JSONObject()
+                    .put("tag", TAG_EASYTIER)
+                    .put("protocol", "socks")
+                    .put("settings", JSONObject().put("servers", JSONArray().put(server)))
+                    // Send the virtual IP, not "name.et.net": EasyTier would look names up in public DNS.
+                    .put("targetStrategy", "UseIPv4"),
+            )
+        }
         val routing = JSONObject().put("domainStrategy", strategy).put("rules", rules)
         balancer?.let { routing.put("balancers", JSONArray().put(it)) }
         val config = JSONObject()
@@ -263,6 +306,10 @@ object XrayConfig {
         observatory?.let { config.put(it.first, it.second) }
         return config
     }
+
+    private fun freedom(): JSONObject =
+        JSONObject().put("protocol", "freedom")
+            .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("domainStrategy", "UseIPv4")))
 
     /**
      * v2rayNG's global outbound options: Mux for VLESS/VMess (not with xhttp; TCP mux off with a
@@ -595,7 +642,7 @@ object XrayConfig {
 
     private fun tlsSettings(l: Link, defaultAlpn: String = ""): JSONObject {
         if (l.q("allowInsecure") == "1" || l.q("insecure") == "1") {
-            require(l.q("pcs").isNotBlank()) { "Xray 不再支持跳过证书校验，请在链接里加 pcs=<证书 SHA256>" }
+            require(l.q("pcs").isNotBlank()) { "代理核心不再支持跳过证书校验，请在链接里加 pcs=<证书 SHA256>" }
         }
         // Like v2rayN/v2rayNG: an empty sni falls back to the host header (CDN nodes put the real domain there).
         val sni = l.q("sni").ifBlank { l.q("peer") }.ifBlank { l.q("host").substringBefore(',').trim() }.ifBlank { l.host }
