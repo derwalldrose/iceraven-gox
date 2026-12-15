@@ -332,6 +332,11 @@ object XrayConfig {
                 val x = JSONObject().put("path", path.ifBlank { "/" })
                 if (host.isNotBlank()) x.put("host", host)
                 if (l.q("mode").isNotBlank()) x.put("mode", l.q("mode"))
+                if (l.q("extra").isNotBlank()) {
+                    val extra = runCatching { JSONObject(l.q("extra")) }.getOrNull()
+                        ?: throw IllegalArgumentException("xhttp extra 不是合法 JSON")
+                    x.put("extra", extra)
+                }
                 s.put("xhttpSettings", x)
             }
         }
@@ -358,8 +363,11 @@ object XrayConfig {
         if (l.q("allowInsecure") == "1" || l.q("insecure") == "1") {
             require(l.q("pcs").isNotBlank()) { "Xray 不再支持跳过证书校验，请在链接里加 pcs=<证书 SHA256>" }
         }
-        val tls = JSONObject().put("serverName", l.q("sni").ifBlank { l.q("peer").ifBlank { l.host } })
+        // Like v2rayN/v2rayNG: an empty sni falls back to the host header (CDN nodes put the real domain there).
+        val sni = l.q("sni").ifBlank { l.q("peer") }.ifBlank { l.q("host").substringBefore(',').trim() }.ifBlank { l.host }
+        val tls = JSONObject().put("serverName", sni)
         if (l.q("fp").isNotBlank()) tls.put("fingerprint", l.q("fp"))
+        if (l.q("ech").isNotBlank()) tls.put("echConfigList", l.q("ech"))
         val alpn = l.q("alpn").ifBlank { defaultAlpn }
         if (alpn.isNotBlank()) tls.put("alpn", JSONArray().apply { alpn.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { put(it) } })
         if (l.q("pcs").isNotBlank()) tls.put("pinnedPeerCertSha256", l.q("pcs"))
