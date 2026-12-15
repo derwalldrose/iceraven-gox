@@ -23,7 +23,6 @@ import org.mozilla.fenix.AppRequestInterceptor.Companion.ERROR_PAGE_ACTION_SCHEM
 import org.mozilla.fenix.GleanMetrics.ErrorPage
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.ext.isOnline
-import org.mozilla.fenix.goxproxy.GoxProxy
 
 class AppRequestInterceptor(
     private val context: Context,
@@ -96,14 +95,6 @@ class AppRequestInterceptor(
         }
 
         val isPrivate = isPrivateForSession(session)
-
-        GoxProxy.onLoadError(
-            context = context,
-            tabId = context.components.core.store.state.tabs.firstOrNull { it.engineState.engineSession === session }?.id,
-            private = isPrivate,
-            errorType = improvedErrorType,
-            uri = uri,
-        )
 
         val errorPageUri =
             ErrorPages.createUrlEncodedErrorPage(

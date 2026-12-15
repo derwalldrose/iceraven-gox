@@ -9,12 +9,10 @@
     <string name="gox_proxy_settings_title">Proxy switching</string>
     <string name="gox_proxy_settings_off">Off</string>
     <string name="gox_proxy_prefix_hint">Proxy address, e.g. https://proxy.example.com/token/</string>
-    <string name="gox_proxy_settings_note">Pages open the usual way. When a page fails to connect, it opens the other way (direct or through this proxy) in a new tab. Long press a link, or use the main menu, to switch by hand. Leave empty to turn this off.</string>
+    <string name="gox_proxy_settings_note">Pages open the usual way. Long press a link, or use the main menu, to open it directly or through this proxy. Leave empty to turn this off.</string>
     <string name="gox_proxy_settings_invalid">The proxy address must start with https:// or http://</string>
     <string name="gox_proxy_open_via_proxy">Open through proxy</string>
     <string name="gox_proxy_open_direct">Open directly</string>
-    <string name="gox_proxy_fallback_proxy">Connection failed, opened through the proxy</string>
-    <string name="gox_proxy_fallback_direct">Proxy failed, opened directly</string>
     <string name="gox_category_proxy">Proxy</string>
     <string name="gox_xray_title">Proxy settings</string>
     <string name="gox_xray_menu">Proxy</string>
