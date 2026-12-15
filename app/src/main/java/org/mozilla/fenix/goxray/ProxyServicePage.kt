@@ -84,6 +84,7 @@ object ProxyServicePage {
                 return@switchRow
             }
             askNotifications(context)
+            strictPrivateDns(context)?.let { ui.toast(privateDnsWarning(it), long = true) }
             settings.goxProxyService = options().copy(vpn = true).toJson()
             if (VpnService.prepare(context) != null) {
                 // The page polls the settings, so the switch follows a refusal by itself.
@@ -128,8 +129,10 @@ object ProxyServicePage {
             updating = false
             mode.value = o.appMode
             mode.row?.summary(mode.label())
+            val privateDns = if (o.vpn) strictPrivateDns(context) else null
             val (title, detail, color) = when {
                 !o.vpn -> Triple("未开启", null, ui.onSurfaceVariant)
+                privateDns != null -> Triple("其他 App 可能打不开网页", privateDnsWarning(privateDns), ui.warning)
                 ProxyService.lastError.isNotEmpty() -> Triple("出错了", ProxyService.lastError, ui.error)
                 ProxyService.tun != null -> Triple("VPN 已连接", XrayController.wantedLink(settings)?.let { XrayConfig.nameOf(it) }, ui.success)
                 XrayController.wantedLink(settings) == null -> Triple("等待代理启动", "代理设置页里启动代理（或开启组网）后 VPN 自动连接", ui.warning)
@@ -148,8 +151,13 @@ object ProxyServicePage {
             appsRow.view.isEnabled = o.appMode != ProxyServiceOptions.APPS_ALL
         }
 
+        var notificationsAllowed = notificationsAllowed(context)
         fun poll() {
             if (!open) return
+            // A notification posted before the permission was granted stays hidden; post it again.
+            val allowed = notificationsAllowed(context)
+            if (allowed && !notificationsAllowed) ProxyService.updateNotification(app)
+            notificationsAllowed = allowed
             refresh()
             main.postDelayed({ poll() }, 2_000)
         }
@@ -160,6 +168,24 @@ object ProxyServicePage {
         page.show()
         poll()
     }
+
+    /**
+     * The system's private DNS host when it is set to a fixed host ("指定的私人 DNS 提供商"). In VPN
+     * mode Android then sends all DNS as DNS over TLS into the VPN and, when that check fails,
+     * apps cannot resolve any name; "自动" works.
+     */
+    private fun strictPrivateDns(context: Context): String? {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return null
+        val net = cm.activeNetwork ?: return null
+        return cm.getLinkProperties(net)?.privateDnsServerName?.takeIf { it.isNotBlank() }
+    }
+
+    private fun privateDnsWarning(host: String) =
+        "系统设置了私人 DNS（$host），VPN 模式下其他 App 可能解析不了域名。请在系统设置 → 网络 → 私人 DNS 改为“自动”或关闭。"
+
+    private fun notificationsAllowed(context: Context) =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** Android 13+: the notification of the service is hidden without this permission. */
     private fun askNotifications(context: Context) {

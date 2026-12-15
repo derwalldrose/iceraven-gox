@@ -633,7 +633,8 @@ object XraySettingsDialog {
                     runCatching { EasyTierController.refresh(app) }
                     main.post { refresh() }
                 }
-            } else if (XrayController.serviceOptions(settings).vpn) {
+            } else if (svcSummary().first != svcRow.summary.text.toString()) {
+                // VPN came up, failed, or was closed from the notification.
                 refresh()
             }
             main.postDelayed({ poll() }, 4_000)

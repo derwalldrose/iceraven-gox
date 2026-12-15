@@ -34,6 +34,8 @@ object EasyTierController {
     private const val STARTUP_TIMEOUT_MS = 15_000L
     private const val CLI_TIMEOUT_S = 5L
     private const val LOG_LIMIT = 1_000_000L
+    private const val SIGNAL_BASE = 128
+    private const val SIGSYS = 31
     private const val RESTART_WINDOW_MS = 60_000L
     private val RESTART_DELAYS_MS = longArrayOf(1_000, 2_000, 5_000, 5_000, 5_000)
     private val TIMESTAMPED = Regex("""^\d{4}-\d\d-\d\dT""")
@@ -126,6 +128,15 @@ object EasyTierController {
         return XrayConfig.EasyTierRoute(socksPort, cidrs, names)
     }
 
+    /**
+     * Java reports a child killed by a signal as 128 + the signal. SIGSYS (31) is Android's app
+     * seccomp filter: the x86_64 Linux build calls poll/lstat, which apps may not use there.
+     */
+    private fun exitReason(code: Int): String = when (code) {
+        SIGNAL_BASE + SIGSYS -> "（被系统拦截：这台设备是 x86_64，EasyTier 的 Linux 版用到了 Android 不允许 App 使用的系统调用；ARM 手机不受影响）"
+        else -> if (code > SIGNAL_BASE) "（被信号 ${code - SIGNAL_BASE} 终止）" else "（退出码 $code）"
+    }
+
     /** Never send everything (or loopback) into the virtual network, whatever a peer advertises. */
     private fun safeRoute(cidr: String): Boolean {
         val len = cidr.substringAfter('/').toIntOrNull() ?: return false
@@ -152,7 +163,7 @@ object EasyTierController {
         val started = XrayController.spawn(builder)
         val deadline = SystemClock.elapsedRealtime() + STARTUP_TIMEOUT_MS
         while (!canConnect(socksPort)) {
-            if (!started.isAlive) throw IllegalStateException("EasyTier 启动失败：" + tail(log))
+            if (!started.isAlive) throw IllegalStateException("EasyTier 启动失败" + exitReason(started.exitValue()) + "：" + tail(log))
             if (SystemClock.elapsedRealtime() > deadline) {
                 started.destroy()
                 throw IllegalStateException("EasyTier 启动超时：" + tail(log))
@@ -168,7 +179,7 @@ object EasyTierController {
         Thread {
             val code = runCatching { started.waitFor() }.getOrNull()
             if (myGeneration == generation) {
-                lastError = "EasyTier 已退出（$code）：" + tail(log)
+                lastError = "EasyTier 已退出" + (code?.let { exitReason(it) } ?: "") + "：" + tail(log)
                 Log.w(TAG, lastError)
                 process = null
                 runningKey = ""

@@ -443,6 +443,9 @@ internal class ProxyUi(val context: Context) {
             if (scroll) {
                 body.addView(ScrollView(context).apply {
                     isFillViewport = true
+                    // Takes the first focus, so a page with fields does not open on the keyboard.
+                    isFocusableInTouchMode = true
+                    descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
                     addView(content)
                 }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             }
@@ -499,7 +502,7 @@ internal class ProxyUi(val context: Context) {
                 clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 // Below Android 11 the keyboard is only reported as an inset with adjustResize.
                 @Suppress("DEPRECATION")
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
                 WindowCompat.enableEdgeToEdge(this)
                 WindowCompat.getInsetsController(this, decorView).apply {
                     isAppearanceLightStatusBars = isLight

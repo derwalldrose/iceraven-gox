@@ -278,6 +278,8 @@ object XrayController {
                         ensureRunning(app)
                         // Keep-alive / VPN: the service may have gone with the process.
                         if (ProxyService.wanted(app) && !ProxyService.isRunning) ProxyService.sync(app)
+                        // Re-post it, in case notifications were allowed in the meantime.
+                        ProxyService.updateNotification(app)
                         autoUpdateSubscriptions(app)
                     }
                 },
