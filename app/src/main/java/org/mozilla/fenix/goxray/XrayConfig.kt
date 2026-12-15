@@ -35,6 +35,8 @@ object XrayConfig {
          */
         val serverHosts: Map<String, String> = emptyMap(),
         val core: XrayCoreOptions = XrayCoreOptions(),
+        /** For a policy group or chain [link]: the member nodes (chain: in connection order). */
+        val members: List<String> = emptyList(),
     )
 
     const val DEFAULT_DOH = "https://8.8.8.8/dns-query"
@@ -42,6 +44,9 @@ object XrayConfig {
     private const val WIREGUARD_MTU = 1280
     const val WARP_MASQUE_SNI = "consumer-masque.cloudflareclient.com"
     private const val TAG_DNS = "dns-module"
+    private const val TAG_BALANCER = "balancer"
+    private const val GROUP_MEMBER_PREFIX = "proxy-g-"
+    private const val CHAIN_HOP_PREFIX = "proxy-c-"
     private const val TAG_DOMESTIC_DNS = "domestic-dns"
 
     /** A display name for [link]: the `#fragment` of a share link, `ps` of vmess, or host:port. */
@@ -89,6 +94,7 @@ object XrayConfig {
         val out =
             when {
                 text.startsWith("{") -> JSONObject(text)
+                XrayProfiles.isComposite(text) -> throw IllegalArgumentException("策略组和链式代理没有单独的出站")
                 scheme == "vless" -> vless(parse(text))
                 scheme == "trojan" -> trojan(parse(text))
                 scheme == "vmess" -> vmess(text.substring(8))
@@ -150,8 +156,6 @@ object XrayConfig {
                     JSONObject().put("enabled", true).put("destOverride", JSONArray().put("http").put("tls")).put("routeOnly", true),
                 )
 
-        val proxy = outbound(link)
-        applyCore(proxy, core)
         val dnsConfig = JSONObject().put("servers", dns).put("queryStrategy", "UseIPv4").put("tag", TAG_DNS)
         if (core.serveStale) dnsConfig.put("serveStale", true)
         if (core.parallelQuery) dnsConfig.put("enableParallelQuery", true)
@@ -162,41 +166,102 @@ object XrayConfig {
             .forEach { hosts.put(it, "127.0.0.1") }
         core.userHosts().forEach { (k, v) -> hosts.put(k, XrayCoreOptions.hostValue(v)) }
         dnsConfig.put("hosts", hosts)
-        val server = endpointOf(proxy)?.first.orEmpty()
-        val serverIp = options.serverHosts[server]
-        if (serverIp != null) {
-            hosts.put(server, serverIp)
-            // WireGuard dials the endpoint itself; give it the address directly.
-            proxy.optJSONObject("settings")?.optJSONArray("peers")?.optJSONObject(0)?.let { peer ->
-                peer.put("endpoint", serverIp + ":" + endpointOf(proxy)!!.second)
+
+        val proxies = mutableListOf<JSONObject>()
+        var balancer: JSONObject? = null
+        var observatory: Pair<String, JSONObject>? = null
+        when {
+            link.startsWith(XrayProfiles.GROUP_SCHEME, true) -> {
+                val g = XrayProfiles.parseGroup(link)
+                require(options.members.isNotEmpty()) { "策略组“${g.name}”没有匹配的节点" }
+                options.members.forEachIndexed { i, m ->
+                    proxies += outbound(m).put("tag", "$GROUP_MEMBER_PREFIX${i + 1}").also { applyCore(it, core) }
+                }
+                balancer = JSONObject()
+                    .put("tag", TAG_BALANCER)
+                    .put("selector", JSONArray().put(GROUP_MEMBER_PREFIX))
+                    .put("strategy", JSONObject().put("type", g.strategy))
+                    // Until the first probe (or when all fail) use the first member, never "direct".
+                    .put("fallbackTag", "${GROUP_MEMBER_PREFIX}1")
+                observatory =
+                    if (g.strategy == "leastLoad") {
+                        "burstObservatory" to JSONObject()
+                            .put("subjectSelector", JSONArray().put(GROUP_MEMBER_PREFIX))
+                            .put(
+                                "pingConfig",
+                                JSONObject().put("destination", core.delayTestUrl).put("connectivity", "")
+                                    .put("interval", g.interval).put("sampling", 2).put("timeout", "30s"),
+                            )
+                    } else {
+                        "observatory" to JSONObject()
+                            .put("subjectSelector", JSONArray().put(GROUP_MEMBER_PREFIX))
+                            .put("probeURL", core.delayTestUrl)
+                            .put("probeInterval", g.interval)
+                            .put("enableConcurrency", true)
+                    }
             }
+            link.startsWith(XrayProfiles.CHAIN_SCHEME, true) -> {
+                require(options.members.size >= 2) { "链式代理至少要两个节点" }
+                val hops = options.members.mapIndexed { i, m ->
+                    outbound(m).put("tag", if (i == options.members.lastIndex) "proxy" else "$CHAIN_HOP_PREFIX${i + 1}")
+                }
+                // The exit is dialled through the hop before it, and so on back to the first hop.
+                for (i in 1 until hops.size) {
+                    val stream = hops[i].optJSONObject("streamSettings") ?: JSONObject().also { hops[i].put("streamSettings", it) }
+                    val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
+                    sockopt.put("dialerProxy", hops[i - 1].getString("tag"))
+                }
+                hops.forEach { applyCore(it, core) }
+                proxies += hops.asReversed()
+            }
+            else -> proxies += outbound(link).also { applyCore(it, core) }
+        }
+        for (proxy in proxies) {
+            val endpoint = endpointOf(proxy) ?: continue
+            val serverIp = options.serverHosts[endpoint.first] ?: continue
+            hosts.put(endpoint.first, serverIp)
+            // WireGuard dials the endpoint itself; give it the address directly.
+            proxy.optJSONObject("settings")?.optJSONArray("peers")?.optJSONObject(0)?.put("endpoint", serverIp + ":" + endpoint.second)
             val stream = proxy.optJSONObject("streamSettings") ?: JSONObject().also { proxy.put("streamSettings", it) }
             val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
             sockopt.put("domainStrategy", "UseIPv4")
         }
+        val strategy = options.domainStrategy.takeIf { it in XrayRouting.DOMAIN_STRATEGIES } ?: XrayRouting.DEFAULT_DOMAIN_STRATEGY
+        if (balancer != null) {
+            // Everything that would go to "proxy" goes to the balancer instead, including unmatched traffic.
+            for (i in 0 until rules.length()) {
+                val r = rules.getJSONObject(i)
+                if (r.optString("outboundTag") == "proxy") {
+                    r.remove("outboundTag")
+                    r.put("balancerTag", TAG_BALANCER)
+                }
+            }
+            val last = JSONObject().put("type", "field").put("balancerTag", TAG_BALANCER)
+            // With IPIfNonMatch a catch-all network rule would stop the second (IP) pass; match by IP instead.
+            if (strategy == "AsIs") last.put("network", "tcp,udp") else last.put("ip", JSONArray().put("0.0.0.0/0").put("::/0"))
+            rules.put(last)
+        }
 
-        return JSONObject()
+        val outbounds = JSONArray()
+        proxies.forEach { outbounds.put(it) }
+        outbounds
+            .put(
+                JSONObject()
+                    .put("tag", "direct")
+                    .put("protocol", "freedom")
+                    .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("domainStrategy", "UseIPv4"))),
+            )
+            .put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
+        val routing = JSONObject().put("domainStrategy", strategy).put("rules", rules)
+        balancer?.let { routing.put("balancers", JSONArray().put(it)) }
+        val config = JSONObject()
             .put("log", JSONObject().put("loglevel", core.logLevel))
             .put("dns", dnsConfig)
             .put("inbounds", JSONArray().put(inbound))
-            .put(
-                "outbounds",
-                JSONArray()
-                    .put(proxy)
-                    .put(
-                        JSONObject()
-                            .put("tag", "direct")
-                            .put("protocol", "freedom")
-                            .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("domainStrategy", "UseIPv4"))),
-                    )
-                    .put(JSONObject().put("tag", "block").put("protocol", "blackhole")),
-            )
-            .put(
-                "routing",
-                JSONObject()
-                    .put("domainStrategy", options.domainStrategy.takeIf { it in XrayRouting.DOMAIN_STRATEGIES } ?: XrayRouting.DEFAULT_DOMAIN_STRATEGY)
-                    .put("rules", rules),
-            )
+            .put("outbounds", outbounds)
+            .put("routing", routing)
+        observatory?.let { config.put(it.first, it.second) }
+        return config
     }
 
     /**

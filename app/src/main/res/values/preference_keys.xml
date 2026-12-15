@@ -294,6 +294,7 @@
     <string name="pref_key_gox_xray_tcp_bridge" translatable="false">pref_key_gox_xray_tcp_bridge</string>
     <string name="pref_key_gox_xray_rules" translatable="false">pref_key_gox_xray_rules</string>
     <string name="pref_key_gox_xray_core" translatable="false">pref_key_gox_xray_core</string>
+    <string name="pref_key_gox_xray_subs" translatable="false">pref_key_gox_xray_subs</string>
     <string name="pref_key_gox_xray_domain_strategy" translatable="false">pref_key_gox_xray_domain_strategy</string>
 
     <!-- Tracking Protection Settings -->

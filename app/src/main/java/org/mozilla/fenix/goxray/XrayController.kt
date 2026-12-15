@@ -58,6 +58,9 @@ object XrayController {
     @Volatile private var starting = false
     @Volatile private var observing = false
     private val pending = AtomicInteger(0)
+    private val subsLock = Any()
+    /** Subscription servers pick the format by User-Agent; ask for the v2ray (base64) one. */
+    private const val SUBSCRIPTION_UA = "v2rayNG/1.10.0"
     private val readyLock = Object()
     private var restarts = 0
     private var lastRestartAt = 0L
@@ -226,7 +229,10 @@ object XrayController {
         main.post {
             ProcessLifecycleOwner.get().lifecycle.addObserver(
                 object : DefaultLifecycleObserver {
-                    override fun onStart(owner: LifecycleOwner) = ensureRunning(app)
+                    override fun onStart(owner: LifecycleOwner) {
+                        ensureRunning(app)
+                        autoUpdateSubscriptions(app)
+                    }
                 },
             )
         }
@@ -254,6 +260,63 @@ object XrayController {
     }
 
     fun core(settings: Settings): XrayCoreOptions = XrayCoreOptions.fromJson(settings.goxXrayCore)
+
+    fun subs(settings: Settings): MutableList<XrayProfiles.Subscription> = XrayProfiles.loadSubs(settings.goxXraySubs)
+
+    /**
+     * Downloads [sub] and replaces its nodes. Blocking; returns a summary or throws with a reason.
+     * Saves the node list, selection and subscriptions, and restarts Xray if the selected node changed.
+     */
+    fun updateSubscription(app: Context, subId: String): String {
+        val settings = app.components.settings
+        val sub = subs(settings).firstOrNull { it.id == subId } ?: throw IllegalArgumentException("订阅不存在")
+        val response = runCatching {
+            val proxy = if (sub.viaProxy) httpProxy() else null
+            SocksHttp.fetch("GET", sub.url, mapOf("User-Agent" to SUBSCRIPTION_UA, "Accept" to "*/*"), proxy = proxy)
+        }
+        val error: String?
+        var summary = ""
+        var restart = false
+        synchronized(subsLock) {
+            // Reload: other updates may have finished meanwhile.
+            val all = subs(settings)
+            val current = all.firstOrNull { it.id == subId } ?: throw IllegalArgumentException("订阅不存在")
+            error = response.fold(
+                onSuccess = { r ->
+                    if (r.code !in 200..299) return@fold "服务器返回 ${r.code}"
+                    val (links, failed) = XraySettingsDialog.parseImport(r.text)
+                    if (links.isEmpty()) return@fold "没有可用的节点" + if (failed.isNotEmpty()) "（${failed.size} 行无法识别：${failed.first()}）" else "（需要 v2ray 格式：base64 或每行一个链接）"
+                    val nodes = nodes(settings)
+                    val oldSelected = nodes.getOrNull(settings.goxXraySelected)
+                    val merge = XrayProfiles.merge(nodes, settings.goxXraySelected, current, links)
+                    settings.goxXrayNodes = merge.nodes.joinToString("\n")
+                    settings.goxXraySelected = merge.selected
+                    restart = isActive(settings) && merge.nodes.getOrNull(merge.selected) != oldSelected
+                    current.info = XrayProfiles.userInfo(r.headers["subscription-userinfo"])
+                    current.updatedAt = System.currentTimeMillis()
+                    summary = "${current.name}：${current.links.size} 个节点（新增 ${merge.added}，移除 ${merge.removed}" +
+                        (if (failed.isNotEmpty()) "，${failed.size} 行无法识别" else "") + "）"
+                    null
+                },
+                onFailure = { it.message ?: it.javaClass.simpleName },
+            )
+            current.lastError = error.orEmpty()
+            settings.goxXraySubs = XrayProfiles.saveSubs(all)
+        }
+        if (restart) apply(app)
+        if (error != null) throw IllegalStateException("${sub.name}：$error")
+        return summary
+    }
+
+    /** Updates the subscriptions whose auto-update interval has passed, in the background. */
+    fun autoUpdateSubscriptions(app: Context) {
+        val now = System.currentTimeMillis()
+        val due = subs(app.components.settings).filter { it.due(now) }
+        if (due.isEmpty()) return
+        pool.execute {
+            due.forEach { sub -> runCatching { updateSubscription(app, sub.id) }.onFailure { Log.w(TAG, it.message.orEmpty()) } }
+        }
+    }
 
     /** Xray's SOCKS port while it runs, so app-side requests (subscriptions, WARP) go the same way as pages. */
     fun httpProxy(): SocksHttp.Proxy? = running?.takeIf { isRunning }?.let { SocksHttp.Proxy(it.port, it.user, it.pass) }
@@ -285,9 +348,13 @@ object XrayController {
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val user = randomHex(8)
         val pass = randomHex(16)
-        val host = XrayConfig.endpointOf(link)?.first
-        val ip = host?.let { resolveIpv4(it) }
-        val hosts = if (host != null && ip != null) mapOf(host to ip) else emptyMap()
+        val settings = app.components.settings
+        val members = if (XrayProfiles.isComposite(link)) XrayProfiles.resolve(link, nodes(settings), subs(settings)) else emptyList()
+        val hosts = (members.ifEmpty { listOf(link) })
+            .mapNotNull { XrayConfig.endpointOf(it)?.first }
+            .distinct()
+            .mapNotNull { h -> resolveIpv4(h)?.let { h to it } }
+            .toMap()
         val config =
             XrayConfig.build(
                 link,
@@ -302,6 +369,7 @@ object XrayController {
                     proxySites = proxySites,
                     serverHosts = hosts,
                     core = core,
+                    members = members,
                 ),
             )
         val configFile = File(dir, configName)

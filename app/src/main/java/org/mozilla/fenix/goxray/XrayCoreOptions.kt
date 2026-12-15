@@ -31,6 +31,10 @@ data class XrayCoreOptions(
     val delayTestUrl: String = DEFAULT_DELAY_TEST_URL,
     val testConcurrency: Int = 3,
     val logLevel: String = "warning",
+    /** After updating a subscription from the Xray page: test its nodes, then sort / drop failures. */
+    val autoTestAfterUpdate: Boolean = false,
+    val autoSortAfterTest: Boolean = false,
+    val autoRemoveInvalidAfterTest: Boolean = false,
 ) {
     fun toJson(): String =
         JSONObject()
@@ -40,6 +44,7 @@ data class XrayCoreOptions(
             .put("muxXudpQuic", muxXudpQuic)
             .put("domesticDns", domesticDns).put("hosts", hosts).put("serveStale", serveStale).put("parallelQuery", parallelQuery)
             .put("delayTestUrl", delayTestUrl).put("testConcurrency", testConcurrency).put("logLevel", logLevel)
+            .put("autoTest", autoTestAfterUpdate).put("autoSort", autoSortAfterTest).put("autoRemoveInvalid", autoRemoveInvalidAfterTest)
             .toString()
 
     /** Parsed [hosts]: domain -> one or more addresses. */
@@ -77,6 +82,9 @@ data class XrayCoreOptions(
                 delayTestUrl = s("delayTestUrl", d.delayTestUrl),
                 testConcurrency = o.optInt("testConcurrency", d.testConcurrency).coerceIn(1, 16),
                 logLevel = s("logLevel", d.logLevel).takeIf { it in LOG_LEVELS } ?: d.logLevel,
+                autoTestAfterUpdate = o.optBoolean("autoTest", d.autoTestAfterUpdate),
+                autoSortAfterTest = o.optBoolean("autoSort", d.autoSortAfterTest),
+                autoRemoveInvalidAfterTest = o.optBoolean("autoRemoveInvalid", d.autoRemoveInvalidAfterTest),
             )
         }
 

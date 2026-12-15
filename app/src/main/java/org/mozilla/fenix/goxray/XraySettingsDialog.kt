@@ -66,6 +66,12 @@ object XraySettingsDialog {
 
     /** "VLESS · xhttp · tls" for the second line of a node row. */
     fun describe(link: String): String {
+        if (link.startsWith(XrayProfiles.GROUP_SCHEME, true)) {
+            val g = XrayProfiles.parseGroup(link)
+            return "策略组 · " + (XrayProfiles.STRATEGIES[g.strategy] ?: g.strategy).substringBefore('（') +
+                (if (g.filter.isNotEmpty()) " · 过滤 ${g.filter}" else "")
+        }
+        if (link.startsWith(XrayProfiles.CHAIN_SCHEME, true)) return "链式代理 · " + XrayProfiles.parseChain(link).hops.joinToString(" → ")
         val node = runCatching { NodeLink.fromLink(link) }.getOrNull() ?: return "JSON"
         val parts = mutableListOf(NodeLink.PROTOCOLS[node.scheme] ?: node.scheme)
         if (node.scheme in setOf("vless", "vmess", "trojan")) {
@@ -91,6 +97,14 @@ object XraySettingsDialog {
 
         val nodes = XrayController.nodes(settings).toMutableList()
         var selected = settings.goxXraySelected.coerceIn(0, maxOf(0, nodes.lastIndex))
+        var subs = XrayController.subs(settings)
+        // "" = all, MANUAL, or a subscription id.
+        var tab = ""
+        val tabs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val tabScroll = android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabs)
+        }
         val latency = mutableMapOf<String, String>()
         var status = ""
 
@@ -114,6 +128,21 @@ object XraySettingsDialog {
             settings.goxXrayNodes = nodes.joinToString("\n")
             settings.goxXraySelected = selected
         }
+
+        fun saveSubs() {
+            settings.goxXraySubs = XrayProfiles.saveSubs(subs)
+        }
+
+        /** Re-reads nodes and subscriptions after a subscription update or deletion. */
+        fun reload() {
+            nodes.clear()
+            nodes += XrayController.nodes(settings)
+            selected = settings.goxXraySelected.coerceIn(0, maxOf(0, nodes.lastIndex))
+            subs = XrayController.subs(settings)
+            if (tab != "" && tab != XrayProfiles.MANUAL && subs.none { it.id == tab }) tab = ""
+        }
+
+        fun visible(): List<Int> = nodes.indices.filter { tab == "" || XrayProfiles.groupOf(nodes[it], subs) == tab }
 
         lateinit var refresh: () -> Unit
 
@@ -150,13 +179,21 @@ object XraySettingsDialog {
             val old = nodes[index]
             nodes[index] = edited
             latency.remove(old)
+            subs.firstOrNull { old in it.links }?.let { sub ->
+                sub.links = sub.links.map { if (it == old) edited else it }
+                saveSubs()
+            }
             save()
             if (settings.goxXrayEnabled && index == selected) applyNow() else refresh()
         }
 
         fun delete(index: Int) {
             val wasSelected = index == selected
-            nodes.removeAt(index)
+            val removed = nodes.removeAt(index)
+            subs.firstOrNull { removed in it.links }?.let { sub ->
+                sub.links = sub.links - removed
+                saveSubs()
+            }
             if (index < selected || selected > nodes.lastIndex) selected = maxOf(0, selected - 1)
             if (nodes.isEmpty()) settings.goxXrayEnabled = false
             save()
@@ -173,10 +210,88 @@ object XraySettingsDialog {
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
         }
 
+        /** Tests [indices] with the configured concurrency, then runs [onAllDone] on the main thread. */
+        fun testMany(indices: List<Int>, onAllDone: () -> Unit = {}) {
+            if (indices.isEmpty()) return onAllDone()
+            val executor = Executors.newFixedThreadPool(XrayController.core(settings).testConcurrency)
+            val left = java.util.concurrent.atomic.AtomicInteger(indices.size)
+            indices.forEach { i ->
+                testNode(nodes[i], i, executor) { if (left.decrementAndGet() == 0) onAllDone() }
+            }
+            executor.shutdown()
+            refresh()
+        }
+
+        fun ms(link: String): Int = latency[link]?.removeSuffix(" ms")?.toIntOrNull() ?: Int.MAX_VALUE
+
+        /** Sorts the nodes at [indices] by latency, in their own positions; the selection follows its node. */
+        fun sortAt(indices: List<Int>) {
+            val current = nodes.getOrNull(selected)
+            val sorted = indices.map { nodes[it] }.sortedBy { ms(it) }
+            indices.forEachIndexed { k, i -> nodes[i] = sorted[k] }
+            selected = current?.let { nodes.indexOf(it) }?.coerceAtLeast(0) ?: 0
+            save()
+            refresh()
+        }
+
+        fun updateSubs(ids: List<String>) {
+            if (ids.isEmpty()) {
+                Toast.makeText(context, "没有可更新的订阅", Toast.LENGTH_SHORT).show()
+                return
+            }
+            status = "正在更新订阅…"
+            refresh()
+            pool.execute {
+                val results = ids.map { id -> runCatching { XrayController.updateSubscription(app, id) } }
+                main.post {
+                    reload()
+                    status = ""
+                    val ok = results.mapNotNull { it.getOrNull() }
+                    val failed = results.mapNotNull { it.exceptionOrNull()?.message }
+                    Toast.makeText(context, (ok + failed.map { "失败：$it" }).joinToString("\n"), Toast.LENGTH_LONG).show()
+                    refresh()
+                    val core = XrayController.core(settings)
+                    if (!core.autoTestAfterUpdate) return@post
+                    val links = subs.filter { it.id in ids }.flatMap { it.links }.toSet()
+                    val indices = nodes.indices.filter { nodes[it] in links }
+                    status = "正在测试 ${indices.size} 个节点…"
+                    testMany(indices) {
+                        status = ""
+                        if (core.autoRemoveInvalidAfterTest) {
+                            val bad = indices.map { nodes[it] }.filter { ms(it) == Int.MAX_VALUE && it != nodes.getOrNull(selected) }.toSet()
+                            if (bad.isNotEmpty()) {
+                                val current = nodes.getOrNull(selected)
+                                nodes.removeAll(bad)
+                                subs.forEach { s -> s.links = s.links.filter { it !in bad } }
+                                selected = current?.let { nodes.indexOf(it) }?.coerceAtLeast(0) ?: 0
+                                save()
+                                saveSubs()
+                                Toast.makeText(context, "已删除 ${bad.size} 个不通的节点", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        if (core.autoSortAfterTest) sortAt(nodes.indices.filter { nodes[it] in links }) else refresh()
+                    }
+                }
+            }
+        }
+
+        fun addSubscription(url: String = "") {
+            XrayProfilePages.editSubscription(context, null, url) { sub ->
+                subs = XrayController.subs(settings).also { it += sub }
+                saveSubs()
+                tab = sub.id
+                updateSubs(listOf(sub.id))
+            }
+        }
+
         fun importClipboard() {
             val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-            if (text.isBlank()) Toast.makeText(context, "剪贴板是空的", Toast.LENGTH_SHORT).show() else addLinks(text)
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+            when {
+                text.isBlank() -> Toast.makeText(context, "剪贴板是空的", Toast.LENGTH_SHORT).show()
+                XrayProfiles.looksLikeSubscription(text) -> addSubscription(text)
+                else -> addLinks(text)
+            }
         }
 
         fun row(index: Int, link: String): View {
@@ -254,7 +369,44 @@ object XraySettingsDialog {
         }
 
         refresh = {
+            tabs.removeAllViews()
+            val groups = buildList {
+                add("" to "全部")
+                if (subs.isNotEmpty() && nodes.any { XrayProfiles.groupOf(it, subs) == XrayProfiles.MANUAL }) add(XrayProfiles.MANUAL to "手动")
+                subs.forEach { add(it.id to it.name) }
+            }
+            tabScroll.visibility = if (subs.isEmpty()) View.GONE else View.VISIBLE
+            groups.forEach { (id, label) ->
+                tabs.addView(TextView(context).apply {
+                    text = label
+                    textSize = 14f
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                    setTextColor(if (id == tab) Color.WHITE else textPrimary)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(if (id == tab) accent else Color.argb(0x18, 0x80, 0x80, 0x80))
+                    }
+                    setOnClickListener {
+                        tab = id
+                        refresh()
+                    }
+                    setOnLongClickListener {
+                        subs.firstOrNull { it.id == id }?.let { updateSubs(listOf(it.id)) }
+                        true
+                    }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
             list.removeAllViews()
+            subs.firstOrNull { it.id == tab }?.let { sub ->
+                list.addView(TextView(context).apply {
+                    text = XrayProfilePages.summary(sub) + "\n长按上方标签更新这个订阅"
+                    textSize = 12f
+                    setTextColor(textSecondary)
+                    setPadding(dp(16), dp(4), dp(16), dp(4))
+                })
+            }
             if (nodes.isEmpty()) {
                 list.addView(TextView(context).apply {
                     text = "还没有节点。\n复制分享链接（vless/vmess/trojan/ss/hysteria2/socks/http/wireguard/masque）、WireGuard 配置文件或订阅内容，点右上角 ＋ →“从剪贴板导入”。"
@@ -262,7 +414,8 @@ object XraySettingsDialog {
                     setPadding(dp(20), dp(24), dp(20), dp(24))
                 })
             }
-            nodes.forEachIndexed { index, link ->
+            visible().forEach { index ->
+                val link = nodes[index]
                 list.addView(row(index, link))
                 list.addView(View(context).apply { setBackgroundColor(Color.argb(0x22, 0x80, 0x80, 0x80)) },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
@@ -326,10 +479,16 @@ object XraySettingsDialog {
                     NodeLink.PROTOCOLS.values.forEachIndexed { i, label -> menu.add(0, 200 + i, 0, "手动添加 $label") }
                     menu.add(0, 300, 0, "手动添加（链接或 JSON）")
                     menu.add(0, 400, 0, "生成 WARP 节点（MASQUE）")
+                    menu.add(0, 500, 0, "添加订阅")
+                    menu.add(0, 600, 0, "添加策略组（自动选节点）")
+                    menu.add(0, 700, 0, "添加链式代理")
                     setOnMenuItemClickListener { item ->
                         when (item.itemId) {
                             100 -> importClipboard()
                             300 -> XrayNodeEditor.editRaw(context, "") { addLinks(it) }
+                            500 -> addSubscription()
+                            600 -> XrayProfilePages.editGroup(context, null) { addLinks(it) }
+                            700 -> XrayProfilePages.editChain(context, null) { addLinks(it) }
                             400 -> MaterialAlertDialogBuilder(context)
                                 .setTitle("生成 WARP 节点")
                                 .setMessage(
@@ -366,25 +525,28 @@ object XraySettingsDialog {
                 PopupMenu(context, anchor).apply {
                     menu.add(0, 1, 0, "测试全部节点延迟")
                     menu.add(0, 2, 0, "按延迟排序")
+                    menu.add(0, 6, 0, "更新订阅")
+                    menu.add(0, 7, 0, "订阅分组")
                     menu.add(0, 3, 0, "路由设置")
                     menu.add(0, 5, 0, "设置（分片、Mux、DNS、测速）")
                     menu.add(0, 4, 0, "诊断")
                     setOnMenuItemClickListener { item ->
                         when (item.itemId) {
-                            1 -> {
-                                val n = XrayController.core(settings).testConcurrency
-                                val executor = Executors.newFixedThreadPool(n)
-                                nodes.forEachIndexed { i, link -> testNode(link, i, executor) }
-                                executor.shutdown()
-                                refresh()
-                            }
-                            2 -> {
-                                val current = nodes.getOrNull(selected)
-                                nodes.sortBy { link -> latency[link]?.removeSuffix(" ms")?.toIntOrNull() ?: Int.MAX_VALUE }
-                                selected = current?.let { nodes.indexOf(it) }?.coerceAtLeast(0) ?: 0
-                                save()
-                                refresh()
-                            }
+                            1 -> testMany(visible().filter { !XrayProfiles.isComposite(nodes[it]) })
+                            2 -> sortAt(visible())
+                            6 -> updateSubs(
+                                if (subs.any { it.id == tab }) listOf(tab) else subs.filter { it.enabled }.map { it.id },
+                            )
+                            7 -> XrayProfilePages.showSubscriptions(
+                                context,
+                                onUpdate = { updateSubs(listOf(it)) },
+                                onAdd = { addSubscription() },
+                                onChanged = {
+                                    reload()
+                                    refresh()
+                                    if (settings.goxXrayEnabled) applyNow()
+                                },
+                            )
                             3 -> XrayRoutingPage.show(context) { if (settings.goxXrayEnabled) applyNow() }
                             4 -> showDiagnostics(context)
                             5 -> XrayCorePage.show(context) { if (settings.goxXrayEnabled) applyNow() }
@@ -405,6 +567,7 @@ object XraySettingsDialog {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
             addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(tabScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(ScrollView(context).apply { addView(list) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(bottomBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             setOnApplyWindowInsetsListener { v, insets ->
@@ -445,23 +608,7 @@ object XraySettingsDialog {
     }
 
     /** Valid links from pasted text: one per line, or a base64 subscription body. */
-    fun parseImport(text: String): Pair<List<String>, List<String>> {
-        XrayConfig.wireguardFromConf(text)?.let { return listOf(it) to emptyList() }
-        var body = text.trim()
-        if (!body.contains("://") && !body.startsWith("{")) {
-            body = runCatching { XrayConfig.decodeBase64(body) }.getOrDefault(body)
-        }
-        val lines = if (body.startsWith("{")) listOf(body.replace("\n", " ")) else body.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val ok = mutableListOf<String>()
-        val failed = mutableListOf<String>()
-        for (line in lines) {
-            runCatching { XrayConfig.outbound(line) }.fold(
-                onSuccess = { ok += line },
-                onFailure = { failed += (it.message ?: line.take(30)) },
-            )
-        }
-        return ok to failed
-    }
+    fun parseImport(text: String): Pair<List<String>, List<String>> = XrayProfiles.parseImport(text)
 
     private fun copy(context: Context, text: String) {
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)

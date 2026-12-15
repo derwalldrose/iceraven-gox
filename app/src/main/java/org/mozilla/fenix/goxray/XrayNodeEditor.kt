@@ -75,6 +75,8 @@ object XrayNodeEditor {
 
     /** Opens [link] in the form, or as text when the form cannot represent it (JSON outbounds). */
     fun edit(context: Context, link: String, onDone: (String) -> Unit) {
+        if (link.startsWith(XrayProfiles.GROUP_SCHEME, true)) return XrayProfilePages.editGroup(context, link, onDone)
+        if (link.startsWith(XrayProfiles.CHAIN_SCHEME, true)) return XrayProfilePages.editChain(context, link, onDone)
         val node = runCatching { NodeLink.fromLink(link) }.getOrNull()
         if (node == null) editRaw(context, link, onDone) else form(context, node, onDone)
     }

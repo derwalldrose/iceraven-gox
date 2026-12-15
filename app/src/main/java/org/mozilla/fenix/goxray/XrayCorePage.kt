@@ -128,6 +128,11 @@ object XrayCorePage {
         val testUrl = field("真连接测速 URL", old.delayTestUrl, XrayCoreOptions.DEFAULT_DELAY_TEST_URL)
         val concurrency = field("同时测几个节点（1-16）", old.testConcurrency.toString(), "3", number = true)
 
+        header("订阅")
+        val autoTest = check("更新订阅后自动测试", old.autoTestAfterUpdate, "在 Xray 页里更新时生效，节点多时较慢。")
+        val autoSort = check("测试后自动排序", old.autoSortAfterTest)
+        val autoRemove = check("测试后自动删除无效节点", old.autoRemoveInvalidAfterTest, "删除的节点下次更新订阅时会回来；当前使用的节点不删。")
+
         header("其他")
         val logLevel = choice("Xray 日志级别", XrayCoreOptions.LOG_LEVELS, old.logLevel)
 
@@ -201,6 +206,9 @@ object XrayCorePage {
                 delayTestUrl = url,
                 testConcurrency = t(concurrency).toIntOrNull()?.coerceIn(1, 16) ?: d.testConcurrency,
                 logLevel = logLevel.value(XrayCoreOptions.LOG_LEVELS),
+                autoTestAfterUpdate = autoTest.isChecked,
+                autoSortAfterTest = autoSort.isChecked,
+                autoRemoveInvalidAfterTest = autoRemove.isChecked,
             )
             if (problems.isNotEmpty()) {
                 Toast.makeText(context, "格式不对，已保留原值：" + problems.joinToString("、"), Toast.LENGTH_LONG).show()
