@@ -1364,9 +1364,7 @@
     </dialog>
     <action
         android:id="@+id/action_global_dohSettingsFragment"
-        app:destination="@id/dohSettingsFragment"
-        app:popUpTo="@id/menuDialogFragment"
-        app:popUpToInclusive="true" />
+        app:destination="@id/dohSettingsFragment" />
     <fragment
         android:id="@+id/dohSettingsFragment"
         android:name="org.mozilla.fenix.settings.doh.DohSettingsFragment" />
