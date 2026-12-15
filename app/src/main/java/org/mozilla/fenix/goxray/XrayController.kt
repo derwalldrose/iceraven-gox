@@ -61,7 +61,8 @@ object XrayController {
     private val subsLock = Any()
     /** Subscription servers pick the format by User-Agent; ask for the v2ray (base64) one. */
     private const val SUBSCRIPTION_UA = "v2rayNG/1.10.0"
-    private val readyLock = Object()
+    private val readyLock = java.util.concurrent.locks.ReentrantLock()
+    private val readyChanged = readyLock.newCondition()
     private var restarts = 0
     private var lastRestartAt = 0L
     private val bridge = SocksBridge({ waitForXray() }, pool) { bridgeError = it }
@@ -239,23 +240,29 @@ object XrayController {
     }
 
     private fun setStarting(value: Boolean) {
-        synchronized(readyLock) {
+        readyLock.lock()
+        try {
             starting = value
-            readyLock.notifyAll()
+            readyChanged.signalAll()
+        } finally {
+            readyLock.unlock()
         }
     }
 
     /** For the bridge: the running Xray, waiting up to the startup timeout while it starts. */
     private fun waitForXray(): SocksBridge.Upstream? {
         val deadline = SystemClock.elapsedRealtime() + STARTUP_TIMEOUT_MS
-        synchronized(readyLock) {
+        readyLock.lock()
+        try {
             while (true) {
                 val r = running
                 if (r != null && isRunning) return SocksBridge.Upstream(r.port, r.user, r.pass)
                 val left = deadline - SystemClock.elapsedRealtime()
                 if (!starting || left <= 0) return null
-                readyLock.wait(left)
+                readyChanged.await(left, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
+        } finally {
+            readyLock.unlock()
         }
     }
 
