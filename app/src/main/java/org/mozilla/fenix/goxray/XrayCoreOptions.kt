@@ -35,6 +35,8 @@ data class XrayCoreOptions(
     val autoTestAfterUpdate: Boolean = false,
     val autoSortAfterTest: Boolean = false,
     val autoRemoveInvalidAfterTest: Boolean = false,
+    /** Where geosite.dat / geoip.dat (and their .sha256sum) are downloaded from; empty = [DEFAULT_GEO_URL]. */
+    val geoUrl: String = "",
 ) {
     fun toJson(): String =
         JSONObject()
@@ -45,6 +47,7 @@ data class XrayCoreOptions(
             .put("domesticDns", domesticDns).put("hosts", hosts).put("serveStale", serveStale).put("parallelQuery", parallelQuery)
             .put("delayTestUrl", delayTestUrl).put("testConcurrency", testConcurrency).put("logLevel", logLevel)
             .put("autoTest", autoTestAfterUpdate).put("autoSort", autoSortAfterTest).put("autoRemoveInvalid", autoRemoveInvalidAfterTest)
+            .put("geoUrl", geoUrl)
             .toString()
 
     /** Parsed [hosts]: domain -> one or more addresses. */
@@ -57,6 +60,8 @@ data class XrayCoreOptions(
     companion object {
         const val DEFAULT_DOMESTIC_DNS = "https+local://223.5.5.5/dns-query"
         const val DEFAULT_DELAY_TEST_URL = "https://www.gstatic.com/generate_204"
+        /** Loyalsoldier/v2ray-rules-dat, what v2rayNG uses; each file has a .sha256sum next to it. */
+        const val DEFAULT_GEO_URL = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
         val LOG_LEVELS = listOf("debug", "info", "warning", "error", "none")
         val FRAGMENT_PACKETS = listOf("tlshello", "1-3")
         val XUDP_QUIC = listOf("reject", "allow", "skip")
@@ -85,6 +90,7 @@ data class XrayCoreOptions(
                 autoTestAfterUpdate = o.optBoolean("autoTest", d.autoTestAfterUpdate),
                 autoSortAfterTest = o.optBoolean("autoSort", d.autoSortAfterTest),
                 autoRemoveInvalidAfterTest = o.optBoolean("autoRemoveInvalid", d.autoRemoveInvalidAfterTest),
+                geoUrl = o.optString("geoUrl", d.geoUrl).trim(),
             )
         }
 

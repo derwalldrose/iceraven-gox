@@ -39,7 +39,16 @@ object XrayConfig {
         val members: List<String> = emptyList(),
         /** EasyTier's SOCKS5 port and what goes there; null when EasyTier is off. */
         val easyTier: EasyTierRoute? = null,
+        /**
+         * VPN mode: a `tun` inbound reads other apps' packets from the VPN interface (handed over as
+         * stdin), with their DNS answered by the DNS module.
+         */
+        val tun: Boolean = false,
     )
+
+    const val TAG_TUN = "tun-in"
+    private const val TAG_DNS_OUT = "dns-out"
+    const val TUN_MTU = 1500
 
     /**
      * Traffic to [cidrs] and to `<name>.et.net` ([names]: label -> virtual IP) goes to EasyTier's
@@ -149,6 +158,13 @@ object XrayConfig {
         // Queries of the DNS module itself: the direct DNS goes direct, the remote one through the node.
         rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put(TAG_DOMESTIC_DNS)).put("outboundTag", "direct"))
         rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put(TAG_DNS)).put("outboundTag", "proxy"))
+        // Apps in VPN mode ask any DNS server on port 53; the DNS module answers, with the same split.
+        if (options.tun) {
+            rules.put(
+                JSONObject().put("type", "field").put("inboundTag", JSONArray().put(TAG_TUN))
+                    .put("port", "53").put("outboundTag", TAG_DNS_OUT),
+            )
+        }
         // The virtual network comes before everything else, so "private IPs go direct" cannot catch it.
         options.easyTier?.let { et ->
             if (et.cidrs.isNotEmpty()) {
@@ -186,6 +202,22 @@ object XrayConfig {
                     "sniffing",
                     JSONObject().put("enabled", true).put("destOverride", JSONArray().put("http").put("tls")).put("routeOnly", true),
                 )
+
+        val inbounds = JSONArray().put(inbound)
+        if (options.tun) {
+            inbounds.put(
+                JSONObject()
+                    .put("tag", TAG_TUN)
+                    .put("port", 0)
+                    .put("protocol", "tun")
+                    // The name is only checked against the interface; Android names it itself.
+                    .put("settings", JSONObject().put("name", "gox0").put("mtu", TUN_MTU))
+                    .put(
+                        "sniffing",
+                        JSONObject().put("enabled", true).put("destOverride", JSONArray().put("http").put("tls").put("quic")).put("routeOnly", true),
+                    ),
+            )
+        }
 
         val dnsConfig = JSONObject().put("servers", dns).put("queryStrategy", "UseIPv4").put("tag", TAG_DNS)
         if (core.serveStale) dnsConfig.put("serveStale", true)
@@ -284,6 +316,7 @@ object XrayConfig {
                     .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("domainStrategy", "UseIPv4"))),
             )
             .put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
+        if (options.tun) outbounds.put(JSONObject().put("tag", TAG_DNS_OUT).put("protocol", "dns"))
         options.easyTier?.let { et ->
             val server = JSONObject().put("address", "127.0.0.1").put("port", et.socksPort)
             outbounds.put(
@@ -300,7 +333,7 @@ object XrayConfig {
         val config = JSONObject()
             .put("log", JSONObject().put("loglevel", core.logLevel))
             .put("dns", dnsConfig)
-            .put("inbounds", JSONArray().put(inbound))
+            .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put("routing", routing)
         observatory?.let { config.put(it.first, it.second) }

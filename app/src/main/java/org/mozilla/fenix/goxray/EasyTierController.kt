@@ -149,7 +149,7 @@ object EasyTierController {
             "--console-log-level", "info",
         ).directory(dir).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
         builder.environment()["HOME"] = dir.path
-        val started = builder.start()
+        val started = XrayController.spawn(builder)
         val deadline = SystemClock.elapsedRealtime() + STARTUP_TIMEOUT_MS
         while (!canConnect(socksPort)) {
             if (!started.isAlive) throw IllegalStateException("EasyTier 启动失败：" + tail(log))
@@ -204,7 +204,7 @@ object EasyTierController {
             val args = mutableListOf(cli.path, "-p", "127.0.0.1:$rpcPort")
             if (json) args += listOf("-o", "json")
             args += command
-            val p = ProcessBuilder(args).directory(dir).redirectErrorStream(true).redirectOutput(out).start()
+            val p = XrayController.spawn(ProcessBuilder(args).directory(dir).redirectErrorStream(true).redirectOutput(out))
             if (!p.waitFor(CLI_TIMEOUT_S, TimeUnit.SECONDS)) {
                 p.destroy()
                 return ""

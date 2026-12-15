@@ -272,6 +272,39 @@ object XrayProfiles {
         return ok to failed
     }
 
+    /** [link] with its display name set to [name] (the `#fragment`, vmess `ps`, or a JSON `tag`). */
+    fun withName(link: String, name: String): String {
+        val t = link.trim()
+        return when {
+            t == XrayConfig.DIRECT_LINK -> t
+            t.startsWith("vmess://", true) -> runCatching {
+                val json = JSONObject(XrayConfig.decodeBase64(t.substring(8))).put("ps", name)
+                "vmess://" + java.util.Base64.getEncoder().encodeToString(json.toString().toByteArray(Charsets.UTF_8))
+            }.getOrDefault(t)
+            t.startsWith("{") -> runCatching { JSONObject(t).put("tag", name).toString() }.getOrDefault(t)
+            else -> t.substringBefore('#') + "#" + enc(name)
+        }
+    }
+
+    /**
+     * [fresh] links to add after [existing] ones, renamed where a name is already taken: "香港"
+     * becomes "香港 2", then "香港 3". So the same node can be imported twice, and every node
+     * keeps a unique name and link (chains refer to nodes by name).
+     */
+    fun uniqueNames(existing: List<String>, fresh: List<String>): List<String> {
+        val taken = existing.mapTo(HashSet()) { XrayConfig.nameOf(it) }
+        return fresh.map { link ->
+            val name = XrayConfig.nameOf(link)
+            if (taken.add(name)) return@map link
+            val base = Regex("""^(.*) (\d{1,3})$""").find(name)?.groupValues?.get(1) ?: name
+            var n = 2
+            while ("$base $n" in taken) n++
+            val unique = "$base $n"
+            taken += unique
+            withName(link, unique)
+        }
+    }
+
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     private fun decode(s: String): String = runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)

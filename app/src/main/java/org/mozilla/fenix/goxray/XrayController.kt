@@ -10,7 +10,9 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.system.Os
 import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -61,6 +63,8 @@ object XrayController {
     private val subsLock = Any()
     /** Subscription servers pick the format by User-Agent; ask for the v2ray (base64) one. */
     private const val SUBSCRIPTION_UA = "v2rayNG/1.10.0"
+    private const val GEO_MAX_BYTES = 96 * 1024 * 1024
+    private val SHA256_HEX = Regex("[0-9a-f]{64}")
     private val readyLock = java.util.concurrent.locks.ReentrantLock()
     private val readyChanged = readyLock.newCondition()
     private var restarts = 0
@@ -104,6 +108,15 @@ object XrayController {
 
     /** Whether the proxy is switched on and has a node to use. */
     fun isActive(settings: Settings): Boolean = settings.goxXrayEnabled && selectedNode(settings) != null
+
+    fun serviceOptions(settings: Settings): ProxyServiceOptions = ProxyServiceOptions.fromJson(settings.goxProxyService)
+
+    /** The last "测试连接" result (latency and exit) and the link it was for. */
+    @Volatile private var lastCheck: String = ""
+    @Volatile private var lastCheckLink: String = ""
+
+    /** The last check result while [link] is still the one in use, else empty. */
+    fun lastCheckFor(link: String?): String = if (link != null && link == lastCheckLink) lastCheck else ""
 
     /**
      * What the core should run: the selected node when the proxy is on; with only EasyTier on, a
@@ -154,6 +167,10 @@ object XrayController {
         // EasyTier first, while the old core still serves pages: the new config needs its SOCKS port
         // and routes. It keeps running when only the proxy settings changed.
         val easyTier = runCatching { EasyTierController.sync(app) }.getOrNull()
+        // VPN mode: the service owns the VPN interface. When it does not match (needs opening or
+        // closing), the service fixes that and calls apply again.
+        val wantTun = link != null && ProxyService.vpnWanted(app)
+        if (wantTun != (ProxyService.tun != null)) main.post { ProxyService.sync(app) }
         stopXray()
         val state = app.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
         if (link == null) {
@@ -164,6 +181,7 @@ object XrayController {
             state.edit().putBoolean("applied", false).apply()
             main.post {
                 if (wasApplied) GeckoPrefs.clearProxy()
+                ProxyService.updateNotification(app)
                 onResult(null)
             }
             return
@@ -176,7 +194,7 @@ object XrayController {
         val bridgeFailure = runCatching { ensureBridges(dir, settings.goxXrayTcpBridge) }.exceptionOrNull()
         setStarting(true)
         val error =
-            (bridgeFailure ?: runCatching { startXray(app, settings, link, dir, easyTier) }.exceptionOrNull())
+            (bridgeFailure ?: runCatching { startXray(app, settings, link, dir, easyTier, ProxyService.tun.takeIf { wantTun }) }.exceptionOrNull())
                 ?.let { it.message ?: it.javaClass.simpleName }
         setStarting(false)
         if (error == null) restartsCleared()
@@ -190,11 +208,13 @@ object XrayController {
         geckoTarget = (if (tcp != null) "127.0.0.1:$tcp" else "file://$path") + if (error != null) "（代理未运行，网页会打不开）" else ""
         main.post {
             if (tcp != null) GeckoPrefs.useSocksTcp(tcp) else GeckoPrefs.useSocksFile(path)
+            ProxyService.updateNotification(app)
             onResult(error)
         }
     }
 
-    private fun startXray(app: Context, settings: Settings, link: String, dir: File, easyTier: XrayConfig.EasyTierRoute?) {
+    @Suppress("LongParameterList")
+    private fun startXray(app: Context, settings: Settings, link: String, dir: File, easyTier: XrayConfig.EasyTierRoute?, tun: ParcelFileDescriptor?) {
         killStale(dir)
         val instance =
             launch(
@@ -209,6 +229,7 @@ object XrayController {
                 proxySites = sites(settings.goxXrayProxySites),
                 core = core(settings),
                 easyTier = easyTier,
+                tun = tun,
             )
         process = instance.process
         pidOf(instance.process)?.let { File(dir, "pid").writeText(it.toString()) }
@@ -255,6 +276,8 @@ object XrayController {
                 object : DefaultLifecycleObserver {
                     override fun onStart(owner: LifecycleOwner) {
                         ensureRunning(app)
+                        // Keep-alive / VPN: the service may have gone with the process.
+                        if (ProxyService.wanted(app) && !ProxyService.isRunning) ProxyService.sync(app)
                         autoUpdateSubscriptions(app)
                     }
                 },
@@ -372,6 +395,7 @@ object XrayController {
         proxySites: List<String> = emptyList(),
         core: XrayCoreOptions = XrayCoreOptions(),
         easyTier: XrayConfig.EasyTierRoute? = null,
+        tun: ParcelFileDescriptor? = null,
     ): Instance {
         val binary = File(app.applicationInfo.nativeLibraryDir, "libxray.so")
         require(binary.exists()) { "安装包里没有代理核心（${binary.parent}）" }
@@ -402,6 +426,7 @@ object XrayController {
                     core = core,
                     members = members,
                     easyTier = easyTier,
+                    tun = tun != null,
                 ),
             )
         val configFile = File(dir, configName)
@@ -413,7 +438,7 @@ object XrayController {
                 .redirectErrorStream(true)
                 .redirectOutput(log)
         builder.environment()["XRAY_LOCATION_ASSET"] = dir.path
-        val started = builder.start()
+        val started = spawn(builder, tun)
         val deadline = System.currentTimeMillis() + STARTUP_TIMEOUT_MS
         while (!canConnect(port)) {
             if (!started.isAlive) throw IllegalStateException("代理启动失败：" + tail(log))
@@ -424,6 +449,144 @@ object XrayController {
             Thread.sleep(50)
         }
         return Instance(started, port, user, pass, log)
+    }
+
+    /** All our child processes start here, one at a time, so a VPN interface on stdin reaches only the one meant. */
+    private val spawnLock = Any()
+
+    /**
+     * Starts [builder]. With [stdin], the child gets that descriptor as its fd 0, where Xray's Android
+     * build reads the VPN interface: ProcessBuilder closes every other descriptor in the child, so it
+     * is put on our own fd 0 while the child forks, then fd 0 is restored.
+     */
+    fun spawn(builder: ProcessBuilder, stdin: ParcelFileDescriptor? = null): Process = synchronized(spawnLock) {
+        if (stdin == null) return builder.start()
+        val saved = Os.dup(java.io.FileDescriptor.`in`)
+        try {
+            Os.dup2(stdin.fileDescriptor, 0)
+            builder.redirectInput(ProcessBuilder.Redirect.INHERIT).start()
+        } finally {
+            Os.dup2(saved, 0)
+            Os.close(saved)
+        }
+    }
+
+    /**
+     * "测试连接": latency of the test URL and the exit IP, both through the running core, so it also
+     * works for policy groups and chains. Blocking; throws with a reason.
+     */
+    fun checkCurrent(app: Context): String {
+        val r = running?.takeIf { isRunning } ?: throw IllegalStateException("代理没有运行")
+        val settings = app.components.settings
+        val start = System.nanoTime()
+        val status = probe(r.port, r.user to r.pass, core(settings).delayTestUrl)
+        val ms = (System.nanoTime() - start) / 1_000_000
+        val code = status.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+        if (code !in 200..399) throw IllegalStateException("测速网址返回：" + status.take(40))
+        val proxy = SocksHttp.Proxy(r.port, r.user, r.pass)
+        val exit = runCatching {
+            ExitInfo.lookup { url ->
+                val resp = SocksHttp.fetch("GET", url, mapOf("User-Agent" to "curl/8.5.0", "Accept" to "application/json"), proxy = proxy, timeoutMs = 8_000)
+                resp.code to resp.text
+            }.summary()
+        }.getOrElse { it.message ?: "查不到出口" }
+        val text = "延迟 $ms ms · 出口 $exit"
+        lastCheckLink = wantedLink(settings).orEmpty()
+        lastCheck = text
+        return text
+    }
+
+    /** Where the rule files come from and their sizes, for the settings page. */
+    fun geoInfo(app: Context): String {
+        val state = app.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+        val dir = File(app.filesDir, "xray")
+        val sizes = listOf("geosite.dat", "geoip.dat").joinToString("，") { name ->
+            val f = File(dir, name)
+            if (f.exists()) name + " " + "%.1f".format(java.util.Locale.ROOT, f.length() / 1048576.0) + " MB" else "$name（启动后复制）"
+        }
+        return (state.getString("geoInfo", null) ?: "内置版本（随安装包）") + "\n" + sizes
+    }
+
+    /**
+     * Downloads geosite.dat and geoip.dat (through the core when it runs), checks them against their
+     * .sha256sum and with `xray run -test`, then swaps them in and restarts the core. Blocking;
+     * returns a summary or throws with a reason. The old files stay when anything fails.
+     */
+    @Suppress("LongMethod")
+    fun updateGeo(app: Context): String {
+        val settings = app.components.settings
+        val dir = File(app.filesDir, "xray").apply { mkdirs() }
+        copyAssets(app, dir)
+        val base = core(settings).geoUrl.ifBlank { XrayCoreOptions.DEFAULT_GEO_URL }.trimEnd('/')
+        val proxy = httpProxy()
+        val names = listOf("geosite.dat", "geoip.dat")
+        val headers = mapOf("User-Agent" to SUBSCRIPTION_UA, "Accept" to "*/*")
+        var verified = 0
+        try {
+            for (name in names) {
+                val r = SocksHttp.fetch("GET", "$base/$name", headers, proxy = proxy, timeoutMs = 30_000, maxBody = GEO_MAX_BYTES)
+                if (r.code !in 200..299) throw IllegalStateException("$name：服务器返回 ${r.code}")
+                if (r.body.size < 64 * 1024) throw IllegalStateException("$name：文件太小（${r.body.size} 字节），不像规则文件")
+                val actual = java.security.MessageDigest.getInstance("SHA-256").digest(r.body).joinToString("") { "%02x".format(it) }
+                val expected = runCatching { SocksHttp.fetch("GET", "$base/$name.sha256sum", headers, proxy = proxy, timeoutMs = 15_000) }
+                    .getOrNull()?.takeIf { it.code in 200..299 }?.text?.trim()?.substringBefore(' ')?.lowercase()
+                    ?.takeIf { SHA256_HEX.matches(it) }
+                if (expected != null) {
+                    if (expected != actual) throw IllegalStateException("$name：SHA256 校验不一致，没有替换")
+                    verified++
+                }
+                File(dir, "$name.new").writeBytes(r.body)
+            }
+        } catch (e: Exception) {
+            names.forEach { File(dir, "$it.new").delete() }
+            throw e
+        }
+        names.forEach { name ->
+            File(dir, name).renameTo(File(dir, "$name.bak"))
+            File(dir, "$name.new").renameTo(File(dir, name))
+        }
+        val problem = runCatching { testGeo(app, dir) }.exceptionOrNull()
+        if (problem != null) {
+            names.forEach { name ->
+                File(dir, name).delete()
+                File(dir, "$name.bak").renameTo(File(dir, name))
+            }
+            throw IllegalStateException("新的规则文件不能用，已换回原来的：" + (problem.message ?: ""))
+        }
+        names.forEach { File(dir, "$it.bak").delete() }
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date())
+        val info = "已更新于 $time" + if (verified == names.size) "（SHA256 已校验）" else "（没有校验文件）"
+        app.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("geoUpdatedAt", System.currentTimeMillis()).putString("geoInfo", info).apply()
+        if (wantedLink(settings) != null) apply(app)
+        return info
+    }
+
+    /** `xray run -test` with the current rules, so a broken file never replaces a working one. */
+    private fun testGeo(app: Context, dir: File) {
+        val settings = app.components.settings
+        val config = XrayConfig.build(
+            XrayConfig.DIRECT_LINK,
+            XrayConfig.Options(1080, "t", "t", rules = rules(settings), domainStrategy = settings.goxXrayDomainStrategy, core = core(settings)),
+        )
+        val file = File(dir, "geo-test.json")
+        file.writeText(config.toString())
+        val log = File(dir, "geo-test.log")
+        val binary = File(app.applicationInfo.nativeLibraryDir, "libxray.so")
+        val builder = ProcessBuilder(binary.path, "run", "-test", "-c", file.path)
+            .directory(dir).redirectErrorStream(true).redirectOutput(log)
+        builder.environment()["XRAY_LOCATION_ASSET"] = dir.path
+        try {
+            val p = spawn(builder)
+            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroy()
+                throw IllegalStateException("检查超时")
+            }
+            if (p.exitValue() != 0) throw IllegalStateException(tail(log))
+        } finally {
+            file.delete()
+            log.delete()
+        }
     }
 
     /**
@@ -601,9 +764,17 @@ object XrayController {
     }
 
     private fun copyAssets(app: Context, dir: File) {
-        val stamp = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime.toString()
+        val installed = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
+        val stamp = installed.toString()
         val stampFile = File(dir, "assets.stamp")
         if (stampFile.exists() && stampFile.readText() == stamp && File(dir, "geosite.dat").exists()) return
+        // Rule files downloaded after this version was installed are newer than the bundled ones.
+        val state = app.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+        if (state.getLong("geoUpdatedAt", 0) > installed && File(dir, "geosite.dat").exists() && File(dir, "geoip.dat").exists()) {
+            stampFile.writeText(stamp)
+            return
+        }
+        state.edit().remove("geoUpdatedAt").remove("geoInfo").apply()
         for (name in listOf("geoip.dat", "geosite.dat")) {
             app.assets.open("xray/$name").use { input -> File(dir, name).outputStream().use { input.copyTo(it) } }
         }

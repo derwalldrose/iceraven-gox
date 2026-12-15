@@ -121,7 +121,7 @@ object XraySettingsDialog {
         // Bottom status bar: state dot, title and detail; the round start/stop button on the right.
         val dot = View(context)
         val statusTitle = ui.text("", 15f, bold = true).apply { isSingleLine = true }
-        val statusDetail = ui.text("", 12.5f, ui.onSurfaceVariant).apply { maxLines = 2 }
+        val statusDetail = ui.text("", 12.5f, ui.onSurfaceVariant).apply { maxLines = 3 }
         val statusArea = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -235,12 +235,16 @@ object XraySettingsDialog {
 
         fun addLinks(text: String) {
             val (added, failed) = parseImport(text)
-            val fresh = added.filter { it !in nodes }.distinct()
+            // The same node may be added again; a taken name gets " 2", " 3" so each stays distinct.
+            val fresh = XrayProfiles.uniqueNames(nodes, added)
+            val renamed = fresh.zip(added).count { (a, b) -> a != b }
             nodes += fresh
             save()
             refresh()
-            val msg = "已导入 ${fresh.size} 个节点" + if (failed.isNotEmpty()) "，${failed.size} 行无法识别：${failed.first()}" else ""
-            ui.toast(msg, long = failed.isNotEmpty())
+            val msg = "已导入 ${fresh.size} 个节点" +
+                (if (renamed > 0) "（$renamed 个重名，已在名字后加编号）" else "") +
+                if (failed.isNotEmpty()) "，${failed.size} 行无法识别：${failed.first()}" else ""
+            ui.toast(msg, long = failed.isNotEmpty() || renamed > 0)
         }
 
         /** Tests [indices] with the configured concurrency, then runs [onAllDone] on the main thread. */
@@ -433,6 +437,33 @@ object XraySettingsDialog {
             setOnClickListener { EasyTierPage.show(context) { if (open) applyNow() } }
         }
 
+        val svcRow = ui.row("后台与 VPN", "", ImageView(context).apply {
+            setImageResource(iconsR.drawable.mozac_ic_chevron_right_24)
+            imageTintList = android.content.res.ColorStateList.valueOf(ui.onSurfaceVariant)
+        })
+        val svcCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ui.ripple(ui.rounded(ui.containerLow, 18), 18)
+            addView(svcRow.view, ui.lp)
+            setOnClickListener { ProxyServicePage.show(context) { if (open) refresh() } }
+        }
+
+        fun svcSummary(): Pair<String, Int> {
+            val o = XrayController.serviceOptions(settings)
+            val parts = mutableListOf<String>()
+            if (o.vpn) {
+                parts += when {
+                    ProxyService.tun != null -> "VPN 已开启 · " + ProxyServiceOptions.APP_MODES.first { it.first == o.appMode }.second
+                    XrayController.wantedLink(settings) == null -> "VPN 等代理启动"
+                    else -> "VPN 正在启动…"
+                }
+            }
+            if (o.keepAlive) parts += "后台保持"
+            if (ProxyService.lastError.isNotEmpty()) return ProxyService.lastError to ui.error
+            return (parts.joinToString(" · ").ifEmpty { "未开启 · 让其他 App 也走代理，或让浏览器在后台不被关掉" }) to
+                (if (ProxyService.tun != null) ui.success else ui.onSurfaceVariant)
+        }
+
         fun etSummary(): Pair<String, Int> {
             val o = EasyTierController.options(settings)
             val st = EasyTierController.status
@@ -468,6 +499,10 @@ object XraySettingsDialog {
             etRow.summary(etText)
             etRow.summary.setTextColor(etColor)
             list.addView(etCard, ui.lp.apply { setMargins(dp(16), dp(4), dp(16), dp(8)) })
+            val (svcText, svcColor) = svcSummary()
+            svcRow.summary(svcText)
+            svcRow.summary.setTextColor(svcColor)
+            list.addView(svcCard, ui.lp.apply { setMargins(dp(16), 0, dp(16), dp(8)) })
 
             subs.firstOrNull { it.id == tab }?.let { sub ->
                 list.addView(
@@ -513,7 +548,13 @@ object XraySettingsDialog {
                     error != null -> Triple("出错了", error + "\n点这里查看诊断", ui.error)
                     !on -> Triple("未启动", if (etOn) "组网照常工作，其他网站直连" else "点右边的按钮启动", ui.outlineVariant)
                     !XrayController.isRunning -> Triple("未运行", "", ui.error)
-                    else -> Triple("已连接", XrayController.selectedNode(settings)?.let { XrayConfig.nameOf(it) + " · 点这里测试连接" } ?: "", ui.success)
+                    else -> Triple(
+                        "已连接",
+                        XrayController.selectedNode(settings)?.let { n ->
+                            XrayConfig.nameOf(n) + "\n" + XrayController.lastCheckFor(link).ifEmpty { "点这里测试连接、查看出口 IP" }
+                        } ?: "",
+                        ui.success,
+                    )
                 }
             statusTitle.text = title
             statusDetail.text = detail
@@ -532,13 +573,16 @@ object XraySettingsDialog {
 
         statusArea.setOnClickListener {
             if (XrayController.lastError.isNotEmpty() && XrayController.wantedLink(settings) != null) return@setOnClickListener showDiagnostics(context)
-            val link = XrayController.selectedNode(settings) ?: return@setOnClickListener
             if (!settings.goxXrayEnabled || !XrayController.isRunning) return@setOnClickListener
-            status = "正在测试…"
+            status = "正在测试连接和出口 IP…"
             refresh()
-            testNode(link, selected) { result: String ->
-                status = ""
-                ui.toast(if (result.endsWith(" ms")) "连接成功，延迟 $result" else "连接失败：$result", long = !result.endsWith(" ms"))
+            pool.execute {
+                val result = runCatching { XrayController.checkCurrent(app) }
+                main.post {
+                    status = ""
+                    result.exceptionOrNull()?.let { ui.toast("连接失败：" + (it.message ?: it.javaClass.simpleName), long = true) }
+                    refresh()
+                }
             }
         }
         statusArea.setOnLongClickListener { showDiagnostics(context); true }
@@ -574,6 +618,7 @@ object XraySettingsDialog {
                     "订阅管理" to { showSubscriptionList() },
                     "路由设置" to { XrayRoutingPage.show(context) { if (XrayController.wantedLink(settings) != null) applyNow() } },
                     "组网（EasyTier）" to { EasyTierPage.show(context) { if (open) applyNow() } },
+                    "后台与 VPN" to { ProxyServicePage.show(context) { if (open) refresh() } },
                     "高级设置（分片、Mux、DNS、测速）" to { XrayCorePage.show(context) { if (XrayController.wantedLink(settings) != null) applyNow() } },
                     "诊断" to { showDiagnostics(context) },
                 ),
@@ -588,6 +633,8 @@ object XraySettingsDialog {
                     runCatching { EasyTierController.refresh(app) }
                     main.post { refresh() }
                 }
+            } else if (XrayController.serviceOptions(settings).vpn) {
+                refresh()
             }
             main.postDelayed({ poll() }, 4_000)
         }

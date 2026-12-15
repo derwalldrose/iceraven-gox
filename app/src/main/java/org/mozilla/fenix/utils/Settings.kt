@@ -3411,6 +3411,12 @@ class Settings(
         default = "",
     )
 
+    /** "后台与 VPN" settings as JSON, see ProxyServiceOptions. */
+    var goxProxyService by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_proxy_service),
+        default = "",
+    )
+
     /** EasyTier settings as JSON, see EasyTierOptions. */
     var goxEasyTier by stringPreference(
         key = appContext.getPreferenceKey(R.string.pref_key_gox_easytier),

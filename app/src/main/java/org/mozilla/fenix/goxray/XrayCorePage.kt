@@ -5,13 +5,21 @@
 package org.mozilla.fenix.goxray
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.widget.LinearLayout
 import org.mozilla.fenix.ext.components
 
 /** v2rayNG-style "设置" page: TLS fragment, Mux, DNS, latency test, log level. Saved on close. */
 object XrayCorePage {
+    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
     @Suppress("LongMethod")
     fun show(context: Context, onSaved: () -> Unit) {
         val settings = context.components.settings
+        val app = context.applicationContext
         val ui = ProxyUi(context)
         val old = XrayController.core(settings)
         val oldDoh = settings.goxXrayDoh
@@ -55,6 +63,49 @@ object XrayCorePage {
         val autoSort = ui.switchRow(subCard, "测试后自动排序", null, old.autoSortAfterTest)
         val autoRemove = ui.switchRow(subCard, "测试后自动删除无效节点", "删除的节点下次更新订阅时会回来；当前使用的节点不删。", old.autoRemoveInvalidAfterTest)
 
+        val geoCard = ui.section(c, "规则文件（geosite / geoip）")
+        val geoRow = ui.row("当前版本", XrayController.geoInfo(app))
+        geoCard.addView(geoRow.view, ui.lp)
+        val geoUrl = ui.field(
+            geoCard, "下载地址", old.geoUrl, XrayCoreOptions.DEFAULT_GEO_URL, ProxyUi.Kind.URI,
+            "从这里下载 geosite.dat、geoip.dat 和它们的 .sha256sum；代理开着时经节点下载。留空用 Loyalsoldier 的最新版。",
+        )
+        var updating = false
+        val geoButton = ui.textButton("更新规则文件", filled = true) {}
+        geoButton.setOnClickListener {
+            if (updating) return@setOnClickListener
+            val url = geoUrl.value
+            if (url.isNotEmpty() && SocksProbe.parseUrl("$url/x") == null) {
+                geoUrl.error("需要 http:// 或 https:// 开头")
+                return@setOnClickListener
+            }
+            // Use the address typed here even before the page is closed.
+            settings.goxXrayCore = XrayController.core(settings).copy(geoUrl = url).toJson()
+            updating = true
+            geoButton.text = "正在下载…"
+            geoRow.summary("下载约 30 MB，请稍候")
+            pool.execute {
+                val result = runCatching { XrayController.updateGeo(app) }
+                main.post {
+                    updating = false
+                    geoButton.text = "更新规则文件"
+                    geoRow.summary(XrayController.geoInfo(app))
+                    result.fold(
+                        onSuccess = { ui.toast("规则文件$it") },
+                        onFailure = { ui.toast("更新失败：" + (it.message ?: it.javaClass.simpleName), long = true) },
+                    )
+                }
+            }
+        }
+        geoCard.addView(
+            LinearLayout(context).apply {
+                gravity = Gravity.END
+                setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(12))
+                addView(geoButton)
+            },
+            ui.lp,
+        )
+
         val other = ui.section(c, "其他")
         val logLevel = ui.choiceRow(other, "日志级别", opts(XrayCoreOptions.LOG_LEVELS), old.logLevel)
 
@@ -91,11 +142,13 @@ object XrayCorePage {
                 autoTestAfterUpdate = autoTest.isChecked,
                 autoSortAfterTest = autoSort.isChecked,
                 autoRemoveInvalidAfterTest = autoRemove.isChecked,
+                geoUrl = geoUrl.value,
             )
             if (problems.isNotEmpty()) ui.toast("格式不对，已保留原值：" + problems.joinToString("、"), long = true)
             settings.goxXrayCore = updated.toJson()
             settings.goxXrayDoh = dohText
-            if (updated != old || dohText != oldDoh) onSaved()
+            // The rule-file address alone needs no restart.
+            if (updated.copy(geoUrl = "") != old.copy(geoUrl = "") || dohText != oldDoh) onSaved()
         }
         page.show()
     }

@@ -35,10 +35,11 @@ object SocksHttp {
         body: ByteArray? = null,
         proxy: Proxy? = null,
         timeoutMs: Int = 15_000,
+        maxBody: Int = MAX_BODY,
     ): Response {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
-            val r = once(method, current, headers, body, proxy, timeoutMs)
+            val r = once(method, current, headers, body, proxy, timeoutMs, maxBody)
             val location = r.headers["location"]
             if (r.code in 300..399 && location != null && method == "GET") {
                 current = resolve(current, location)
@@ -50,7 +51,7 @@ object SocksHttp {
     }
 
     @Suppress("LongParameterList")
-    private fun once(method: String, url: String, headers: Map<String, String>, body: ByteArray?, proxy: Proxy?, timeoutMs: Int): Response {
+    private fun once(method: String, url: String, headers: Map<String, String>, body: ByteArray?, proxy: Proxy?, timeoutMs: Int, maxBody: Int): Response {
         val (https, hostPort, path) = SocksProbe.parseUrl(url) ?: throw IOException("网址无效：$url")
         val (host, port) = hostPort
         val raw = Socket()
@@ -86,12 +87,12 @@ object SocksHttp {
                 out.write(head.toString().toByteArray(Charsets.UTF_8))
                 if (body != null) out.write(body)
                 out.flush()
-                return read(socket.getInputStream())
+                return read(socket.getInputStream(), maxBody)
             }
         }
     }
 
-    private fun read(input: InputStream): Response {
+    private fun read(input: InputStream, max: Int): Response {
         val status = line(input) ?: throw IOException("服务器没有响应")
         val code = status.split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("响应格式错误：${status.take(40)}")
         val headers = mutableMapOf<String, String>()
@@ -102,27 +103,27 @@ object SocksHttp {
         }
         val body =
             when {
-                headers["transfer-encoding"]?.contains("chunked", true) == true -> chunked(input)
-                headers["content-length"] != null -> exactly(input, headers["content-length"]!!.toInt())
-                else -> all(input)
+                headers["transfer-encoding"]?.contains("chunked", true) == true -> chunked(input, max)
+                headers["content-length"] != null -> exactly(input, headers["content-length"]!!.toLong().coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), max)
+                else -> all(input, max)
             }
         return Response(code, headers, body)
     }
 
-    private fun chunked(input: InputStream): ByteArray {
+    private fun chunked(input: InputStream, max: Int): ByteArray {
         val out = ByteArrayOutputStream()
         while (true) {
             val size = line(input)?.substringBefore(';')?.trim()?.toIntOrNull(16) ?: break
             if (size == 0) break
-            out.write(exactly(input, size))
+            out.write(exactly(input, size, max))
             line(input)
-            if (out.size() > MAX_BODY) throw IOException("内容太大")
+            if (out.size() > max) throw IOException("内容太大")
         }
         return out.toByteArray()
     }
 
-    private fun exactly(input: InputStream, n: Int): ByteArray {
-        if (n > MAX_BODY) throw IOException("内容太大")
+    private fun exactly(input: InputStream, n: Int, max: Int): ByteArray {
+        if (n > max) throw IOException("内容太大")
         val b = ByteArray(n)
         var off = 0
         while (off < n) {
@@ -133,14 +134,14 @@ object SocksHttp {
         return b
     }
 
-    private fun all(input: InputStream): ByteArray {
+    private fun all(input: InputStream, max: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(16 * 1024)
         while (true) {
             val r = input.read(buf)
             if (r < 0) break
             out.write(buf, 0, r)
-            if (out.size() > MAX_BODY) throw IOException("内容太大")
+            if (out.size() > max) throw IOException("内容太大")
         }
         return out.toByteArray()
     }
