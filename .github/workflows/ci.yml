@@ -51,6 +51,26 @@ jobs:
           sed -i '/about_content/s/Mozilla/@forkmaintainers/' app/src/*/res/values*/*strings.xml
           sed -i '/<string name="trackers_blocked_panel_categorical_num_trackers_blocked">/s/%s/%1$s/g; /<string name="trackers_blocked_panel_categorical_num_trackers_blocked">/s/%d/%2$d/g' app/src/*/res/values*/*strings.xml
 
+      - name: Bundle Xray (sha256-pinned)
+        env:
+          XRAY_VERSION: v26.11.9
+        run: |
+          set -euo pipefail
+          base="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}"
+          fetch() { # asset sha256 abi
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/$1" "$base/$1"
+            echo "$2  $RUNNER_TEMP/$1" | sha256sum -c -
+            rm -rf "$RUNNER_TEMP/x" && mkdir -p "$RUNNER_TEMP/x" app/src/main/jniLibs/$3 app/src/main/assets/xray
+            unzip -q -o "$RUNNER_TEMP/$1" -d "$RUNNER_TEMP/x"
+            install -m 755 "$RUNNER_TEMP/x/xray" app/src/main/jniLibs/$3/libxray.so
+            cp "$RUNNER_TEMP/x/geoip.dat" "$RUNNER_TEMP/x/geosite.dat" app/src/main/assets/xray/
+          }
+          fetch Xray-android-arm64-v8a.zip edcefc25b9b3195b11e18624c8269a969d6aabc39c6298a9a5ab29de15d46f3b arm64-v8a
+          fetch Xray-android-amd64.zip 48c266cdb9660dade968814e2f91d84e6aff534b7c3762ca3e385fb8aa475bd8 x86_64
+          # No Android arm32 build upstream; the static linux/arm one runs on Android.
+          fetch Xray-linux-arm32-v7a.zip 19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3 armeabi-v7a
+          ls -l app/src/main/jniLibs/*/libxray.so app/src/main/assets/xray/
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 

@@ -51,6 +51,8 @@ object GoxProxy {
      * destination, not to the tracking page.
      */
     fun switchFor(settings: Settings, url: String?): Switch? {
+        // FusionProxy switching is off while the built-in Xray proxy is on.
+        if (settings.goxXrayEnabled) return null
         val prefix = prefix(settings) ?: return null
         if (url == null) return null
         ProxyRouting.unwrap(url, prefix)?.let { return Switch(ProxyRouting.realDestination(it), direct = true) }

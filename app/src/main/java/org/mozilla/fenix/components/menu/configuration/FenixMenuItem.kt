@@ -118,4 +118,7 @@ sealed interface FenixMenuItem {
 
     /** gox: a menu item opening the current page directly, or through the web proxy. */
     data object ProxySwitch : FenixMenuItem
+
+    /** gox: a menu item turning the built-in Xray proxy on or off. */
+    data object Xray : FenixMenuItem
 }

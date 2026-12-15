@@ -92,7 +92,7 @@ internal object DohTxtController {
             restoreOriginal(settings, engine)
             return
         }
-        clearResolverPin()
+        clearResolverPin(settings)
         val engineMode = settings.getDohSettingsMode()
         if (built != lastBuilt || engine.settings.dohProviderUrl != built) {
             engine.settings.dohSettingsMode = engineMode
@@ -117,13 +117,14 @@ internal object DohTxtController {
     }
 
     fun restoreOriginal(settings: Settings, engine: Engine) {
-        clearResolverPin()
+        clearResolverPin(settings)
         engine.settings.dohProviderUrl = settings.dohProviderUrl
         engine.settings.dohSettingsMode = settings.getDohSettingsMode()
     }
 
-    private fun clearResolverPin() {
-        setIntPref("network.proxy.type", 0)
+    private fun clearResolverPin(settings: Settings) {
+        // The old dohtxt CONNECT proxy is gone; never undo the built-in Xray proxy.
+        if (!settings.goxXrayEnabled) setIntPref("network.proxy.type", 0)
         setStringPref("network.trr.confirmationNS", "example.com")
         setStringPref("network.trr.bootstrapAddr", "")
         setStringPref("network.trr.bootstrapAddress", "")

@@ -43,6 +43,7 @@ import org.mozilla.fenix.customtabs.CustomTabAppMenuItemProvider
 import org.mozilla.fenix.downloads.DownloadsMenuItemProvider
 import org.mozilla.fenix.goxproxy.DnsMenuItemProvider
 import org.mozilla.fenix.goxproxy.ProxySwitchMenuItemProvider
+import org.mozilla.fenix.goxproxy.XrayMenuItemProvider
 import org.mozilla.fenix.home.CustomizeHomepageMenuItemProvider
 import org.mozilla.fenix.home.topsites.ShortcutMenuItemProvider
 import org.mozilla.fenix.ipprotection.VpnMenuItemProvider
@@ -329,8 +330,12 @@ class MenuItemProvidersFactory(
                     target = target,
                     settings = settings,
                     loadUrl = { url, tabId -> useCases.sessionUseCases.loadUrl(url = url, sessionId = tabId) },
+                    context = context,
+                    reload = { tabId -> useCases.sessionUseCases.reload(tabId) },
                     scope = menuViewScope,
                 )
+
+            FenixMenuItem.Xray -> XrayMenuItemProvider(context = context, target = target, settings = settings)
 
             FenixMenuItem.MozillaAccount ->
                 MozillaAccountMenuItemProvider(

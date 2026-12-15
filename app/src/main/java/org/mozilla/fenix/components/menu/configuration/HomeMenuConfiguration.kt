@@ -13,6 +13,7 @@ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Extensions
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.History
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.IPProtection
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Dns
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Xray
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Passwords
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Quit
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Settings
@@ -54,7 +55,7 @@ object HomeMenuConfiguration {
             MenuSectionConfiguration(
                 id = GROUP_5_ID,
                 presentationMode = Row,
-                items = listOf(CustomizeHomepage, Settings),
+                items = listOf(Xray, CustomizeHomepage, Settings),
             ),
             MenuSectionConfiguration(
                 id = GROUP_6_ID,

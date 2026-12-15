@@ -3348,6 +3348,45 @@ class Settings(
         default = "",
     )
 
+    /** Built-in Xray: browser traffic goes through the selected node while this is on. */
+    var goxXrayEnabled by booleanPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_enabled),
+        default = false,
+    )
+
+    /** Xray nodes, one share link (or one-line outbound JSON) per line. */
+    var goxXrayNodes by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_nodes),
+        default = "",
+    )
+
+    var goxXraySelected by intPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_selected),
+        default = 0,
+    )
+
+    /** `bypass_cn` (mainland China sites direct) or `global`. */
+    var goxXrayMode by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_mode),
+        default = "bypass_cn",
+    )
+
+    var goxXrayDoh by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_doh),
+        default = "",
+    )
+
+    /** Sites that always go direct / always through the node, comma separated. */
+    var goxXrayDirectSites by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_direct_sites),
+        default = "",
+    )
+
+    var goxXrayProxySites by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_proxy_sites),
+        default = "",
+    )
+
     /** Retrieves the current DohSettingsMode based on trrMode */
     fun getDohSettingsMode(): Engine.DohSettingsMode {
         return when (trrMode) {

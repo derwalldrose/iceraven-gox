@@ -21,6 +21,7 @@ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.IPProtectio
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.More
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.MoveToNormalTabs
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Dns
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Xray
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.ProxySwitch
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.OpenInApp
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Passwords
@@ -161,7 +162,7 @@ object BrowserMenuConfiguration {
                 MenuSectionConfiguration(
                     id = GROUP_5_ID,
                     presentationMode = Row,
-                    items = listOf(Settings),
+                    items = listOf(Xray, Settings),
                 ),
                 MenuSectionConfiguration(
                     id = GROUP_6_ID,

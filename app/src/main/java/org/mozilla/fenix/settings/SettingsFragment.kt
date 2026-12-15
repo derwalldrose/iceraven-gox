@@ -73,6 +73,7 @@ import org.mozilla.fenix.components.Components
 import org.mozilla.fenix.components.accounts.FenixFxAEntryPoint
 import org.mozilla.fenix.databinding.AmoCollectionOverrideDialogBinding
 import org.mozilla.fenix.goxproxy.GoxProxySettingsDialog
+import org.mozilla.fenix.goxray.XraySettingsDialog
 import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
 import org.mozilla.fenix.ext.application
 import org.mozilla.fenix.ext.components
@@ -549,6 +550,17 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
                     null
                 }
 
+                resources.getString(R.string.pref_key_gox_xray_settings) -> {
+                    XraySettingsDialog.show(requireContext()) {
+                        if (isAdded) {
+                            preference.summary = XraySettingsDialog.summary(requireContext())
+                            findPreference<Preference>(getPreferenceKey(R.string.pref_key_gox_proxy_settings))?.isEnabled =
+                                !requireComponents.settings.goxXrayEnabled
+                        }
+                    }
+                    null
+                }
+
                 resources.getString(R.string.pref_key_gox_proxy_settings) -> {
                     GoxProxySettingsDialog.show(requireContext()) {
                         preference.summary = GoxProxySettingsDialog.summary(requireContext())
@@ -668,6 +680,10 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
         setupGeckoLogsPreference(settings)
         findPreference<Preference>(getPreferenceKey(R.string.pref_key_gox_proxy_settings))?.summary =
             GoxProxySettingsDialog.summary(requireContext())
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_gox_proxy_settings))?.isEnabled =
+            !settings.goxXrayEnabled
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_gox_xray_settings))?.summary =
+            XraySettingsDialog.summary(requireContext())
         setupHttpsOnlyPreferences(settings)
         setupIPProtectionPreferences(components.ipProtection.store)
         setupNotificationPreference(NotificationManagerCompat.from(requireContext()).areNotificationsEnabled())
