@@ -113,6 +113,15 @@ sealed interface FenixMenuItem {
     /** A menu item allowing to refresh or stop loading the current page. */
     data object Refresh : FenixMenuItem
 
+    /** A menu item allowing to open a new tab in normal mode. */
+    data object NewTab : FenixMenuItem
+
+    /** A menu item allowing to open a new tab in private mode. */
+    data object NewPrivateTab : FenixMenuItem
+
+    /** A menu item allowing users to add the current tab to a tab group, or move it to another one. */
+    data object TabGroup : FenixMenuItem
+
     /** gox: a menu item opening the DNS over HTTPS settings. */
     data object Dns : FenixMenuItem
 

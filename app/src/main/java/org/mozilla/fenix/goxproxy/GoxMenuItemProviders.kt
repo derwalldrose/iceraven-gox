@@ -45,13 +45,14 @@ sealed interface GoxMenuEvent : MenuEvent {
 }
 
 /** Menu item opening the DNS over HTTPS settings. */
-class DnsMenuItemProvider(target: MenuTarget) : MenuItemProvider {
+class DnsMenuItemProvider(private val target: MenuTarget) : MenuItemProvider {
     override val itemsFlow: StateFlow<List<MenuItem>> =
         MutableStateFlow(
             listOf(if (target == MenuTarget.CustomizeMenu) DEFAULT_ITEM else DEFAULT_ITEM.copy(onClickEvent = GoxMenuEvent.Dns))
         )
 
-    override fun handles(event: MenuEvent) = event == GoxMenuEvent.Dns
+    // The menu preview shows items but does nothing on a tap.
+    override fun handles(event: MenuEvent) = target != MenuTarget.Preview && event == GoxMenuEvent.Dns
 
     override fun onEvent(event: MenuEvent, menu: MenuHost) {
         menu.navigate(NavGraphDirections.actionGlobalDohSettingsFragment())
@@ -79,6 +80,8 @@ class ProxySwitchMenuItemProvider(
     override val itemsFlow: StateFlow<List<MenuItem>> =
         if (target == MenuTarget.CustomizeMenu) {
             MutableStateFlow(listOf(item(direct = false))).asStateFlow()
+        } else if (target == MenuTarget.Preview) {
+            MutableStateFlow(listOf(item(direct = false).copy(onClickEvent = GoxMenuEvent.ProxySwitch))).asStateFlow()
         } else {
             browserStore.stateFlow
                 .map { listOfNotNull(it.switchItem()) }
@@ -89,7 +92,7 @@ class ProxySwitchMenuItemProvider(
                 )
         }
 
-    override fun handles(event: MenuEvent) = event == GoxMenuEvent.ProxySwitch
+    override fun handles(event: MenuEvent) = target != MenuTarget.Preview && event == GoxMenuEvent.ProxySwitch
 
     override fun onEvent(event: MenuEvent, menu: MenuHost) {
         val tab = target.browserSessionFrom(browserStore.state) ?: return
@@ -143,13 +146,13 @@ class ProxySwitchMenuItemProvider(
 /** Menu item opening the Xray page; the badge shows whether Xray is on. */
 class XrayMenuItemProvider(
     private val context: Context,
-    target: MenuTarget,
+    private val target: MenuTarget,
     private val settings: Settings,
 ) : MenuItemProvider {
     override val itemsFlow: StateFlow<List<MenuItem>> =
         MutableStateFlow(listOf(if (target == MenuTarget.CustomizeMenu) item() else item().copy(onClickEvent = GoxMenuEvent.XrayToggle)))
 
-    override fun handles(event: MenuEvent) = event == GoxMenuEvent.XrayToggle
+    override fun handles(event: MenuEvent) = target != MenuTarget.Preview && event == GoxMenuEvent.XrayToggle
 
     override fun onEvent(event: MenuEvent, menu: MenuHost) {
         // Like tapping v2rayNG's icon: open the Xray page; start/stop and node choice live there.
