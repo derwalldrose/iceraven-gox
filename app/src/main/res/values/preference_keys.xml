@@ -291,6 +291,7 @@
     <string name="pref_key_gox_xray_direct_sites" translatable="false">pref_key_gox_xray_direct_sites</string>
     <string name="pref_key_gox_xray_proxy_sites" translatable="false">pref_key_gox_xray_proxy_sites</string>
     <string name="pref_key_gox_xray_settings" translatable="false">pref_key_gox_xray_settings</string>
+    <string name="pref_key_gox_xray_tcp_bridge" translatable="false">pref_key_gox_xray_tcp_bridge</string>
 
     <!-- Tracking Protection Settings -->
     <string name="pref_key_etp_learn_more" translatable="false">pref_key_etp_learn_more</string>

@@ -14,6 +14,8 @@ import android.util.Log
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.utils.Settings
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -21,6 +23,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Runs the bundled Xray for the browser only (no VpnService).
@@ -33,6 +36,7 @@ object XrayController {
     private const val TAG = "GoxXray"
     private const val STARTUP_TIMEOUT_MS = 4_000L
     private const val STATE_PREFS = "gox_xray_state"
+    private const val PROBE_TIMEOUT_MS = 8_000
 
     private val io = Executors.newSingleThreadExecutor()
     private val pool = Executors.newCachedThreadPool()
@@ -43,6 +47,24 @@ object XrayController {
     @Volatile private var serverSocket: LocalSocket? = null
     @Volatile private var socketPath: String = ""
     @Volatile private var generation = 0
+    @Volatile private var tcpBridge: ServerSocket? = null
+
+    /** Xray's SOCKS port and credentials of the running instance, for the self-test. */
+    @Volatile private var running: Running? = null
+
+    /** Connections the bridge accepted from Gecko since the last start, and the last bridge error. */
+    val bridgeConnections = AtomicInteger(0)
+    @Volatile var bridgeError: String = ""
+        private set
+
+    /** Where Gecko was pointed: `file:///...` or `127.0.0.1:port`. */
+    @Volatile var geckoTarget: String = ""
+        private set
+
+    private data class Running(val dir: File, val port: Int, val user: String, val pass: String)
+
+    /** An Xray process started for one node, listening for SOCKS5 with password on 127.0.0.1:[port]. */
+    class Instance(val process: Process, val port: Int, val user: String, val pass: String, val log: File)
 
     /** Last start error or unexpected exit, shown in settings; empty while running fine. */
     @Volatile var lastError: String = ""
@@ -90,8 +112,14 @@ object XrayController {
             lastError = error.orEmpty()
             state.edit().putBoolean("applied", error == null).apply()
             val path = socketPath
+            val tcp = tcpBridge?.localPort
+            geckoTarget = if (error != null) "" else if (tcp != null) "127.0.0.1:$tcp" else "file://$path"
             main.post {
-                if (error == null) GeckoPrefs.useSocksFile(path) else GeckoPrefs.clearProxy()
+                when {
+                    error != null -> GeckoPrefs.clearProxy()
+                    tcp != null -> GeckoPrefs.useSocksTcp(tcp)
+                    else -> GeckoPrefs.useSocksFile(path)
+                }
                 onResult(error)
             }
         }
@@ -99,11 +127,56 @@ object XrayController {
 
     private fun startBlocking(app: Context, settings: Settings, link: String) {
         val dir = File(app.filesDir, "xray").apply { mkdirs() }
+        killStale(dir)
+        val instance =
+            launch(
+                app,
+                link,
+                dir,
+                "config.json",
+                mode = if (settings.goxXrayMode == "global") XrayConfig.Mode.GLOBAL else XrayConfig.Mode.BYPASS_CN,
+                doh = settings.goxXrayDoh.trim(),
+                directSites = sites(settings.goxXrayDirectSites),
+                proxySites = sites(settings.goxXrayProxySites),
+            )
+        process = instance.process
+        pidOf(instance.process)?.let { File(dir, "pid").writeText(it.toString()) }
+        running = Running(dir, instance.port, instance.user, instance.pass)
+        bridgeConnections.set(0)
+        bridgeError = ""
+
+        val bridge = SocksBridge(instance.port, instance.user, instance.pass, pool) { bridgeError = it }
+        startBridge(File(dir, "s"), bridge)
+        if (settings.goxXrayTcpBridge) startTcpBridge(bridge)
+        val myGeneration = ++generation
+        val started = instance.process
+        pool.execute {
+            val code = runCatching { started.waitFor() }.getOrNull()
+            if (myGeneration == generation) {
+                lastError = "Xray 已退出（$code）：" + tail(instance.log)
+                Log.w(TAG, lastError)
+            }
+        }
+    }
+
+    /**
+     * Starts Xray for [link] with its own config file [configName] in [dir] and waits until its
+     * SOCKS port answers. Throws with the end of Xray's log when it does not come up.
+     */
+    @Suppress("LongParameterList")
+    fun launch(
+        app: Context,
+        link: String,
+        dir: File,
+        configName: String,
+        mode: XrayConfig.Mode = XrayConfig.Mode.GLOBAL,
+        doh: String = "",
+        directSites: List<String> = emptyList(),
+        proxySites: List<String> = emptyList(),
+    ): Instance {
         val binary = File(app.applicationInfo.nativeLibraryDir, "libxray.so")
         require(binary.exists()) { "安装包里没有 Xray（${binary.parent}）" }
         copyAssets(app, dir)
-        killStale(dir)
-
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val user = randomHex(8)
         val pass = randomHex(16)
@@ -117,17 +190,16 @@ object XrayController {
                     socksPort = port,
                     socksUser = user,
                     socksPass = pass,
-                    mode = if (settings.goxXrayMode == "global") XrayConfig.Mode.GLOBAL else XrayConfig.Mode.BYPASS_CN,
-                    doh = settings.goxXrayDoh.trim(),
-                    directSites = sites(settings.goxXrayDirectSites),
-                    proxySites = sites(settings.goxXrayProxySites),
+                    mode = mode,
+                    doh = doh,
+                    directSites = directSites,
+                    proxySites = proxySites,
                     serverHosts = hosts,
                 ),
             )
-        val configFile = File(dir, "config.json")
+        val configFile = File(dir, configName)
         configFile.writeText(config.toString())
-        val log = File(dir, "xray.log")
-
+        val log = File(dir, configName.removeSuffix(".json") + ".log")
         val builder =
             ProcessBuilder(binary.path, "run", "-c", configFile.path)
                 .directory(dir)
@@ -135,9 +207,6 @@ object XrayController {
                 .redirectOutput(log)
         builder.environment()["XRAY_LOCATION_ASSET"] = dir.path
         val started = builder.start()
-        process = started
-        pidOf(started)?.let { File(dir, "pid").writeText(it.toString()) }
-
         val deadline = System.currentTimeMillis() + STARTUP_TIMEOUT_MS
         while (!canConnect(port)) {
             if (!started.isAlive) throw IllegalStateException("Xray 启动失败：" + tail(log))
@@ -145,21 +214,80 @@ object XrayController {
                 started.destroy()
                 throw IllegalStateException("Xray 启动超时：" + tail(log))
             }
-            Thread.sleep(100)
+            Thread.sleep(50)
         }
+        return Instance(started, port, user, pass, log)
+    }
 
-        startBridge(File(dir, "s"), port, user, pass)
-        val myGeneration = ++generation
-        pool.execute {
-            val code = runCatching { started.waitFor() }.getOrNull()
-            if (myGeneration == generation) {
-                lastError = "Xray 已退出（$code）：" + tail(log)
-                Log.w(TAG, lastError)
+    /**
+     * Real-connection test like v2rayNG's: a separate Xray for [link] fetches
+     * http://www.gstatic.com/generate_204 through the node. Returns "123 ms" or a reason.
+     */
+    fun realDelay(app: Context, link: String, index: Int): String {
+        val dir = File(app.filesDir, "xray").apply { mkdirs() }
+        val instance = runCatching { launch(app, link, dir, "test-$index.json") }.getOrElse { return it.message ?: "启动失败" }
+        return try {
+            val start = System.nanoTime()
+            Socket().use { socket ->
+                socket.soTimeout = PROBE_TIMEOUT_MS
+                socket.connect(InetSocketAddress("127.0.0.1", instance.port), 1000)
+                val status = SocksProbe.httpGet(socket.getInputStream(), socket.getOutputStream(), instance.user to instance.pass)
+                val ms = (System.nanoTime() - start) / 1_000_000
+                if (status.contains(" 204") || status.contains(" 200")) "$ms ms" else status.take(30)
             }
+        } catch (e: java.net.SocketTimeoutException) {
+            "超时"
+        } catch (e: Exception) {
+            e.message?.take(40) ?: "失败"
+        } finally {
+            instance.process.destroy()
+            File(dir, "test-$index.json").delete()
         }
     }
 
-    private fun startBridge(file: File, port: Int, user: String, pass: String) {
+    /** Text for the diagnostics dialog; runs network checks, so call it off the main thread. */
+    fun diagnose(app: Context): String {
+        val settings = app.components.settings
+        val lines = mutableListOf<String>()
+        lines += "开关：" + (if (settings.goxXrayEnabled) "开" else "关") + "，节点：" + (selectedNode(settings)?.let { XrayConfig.nameOf(it) } ?: "无")
+        lines += "Xray 进程：" + (if (isRunning) "运行中" else "未运行")
+        val r = running
+        if (r != null) lines += "Xray SOCKS 端口：127.0.0.1:${r.port}（需密码）"
+        lines += "Gecko 代理地址：" + geckoTarget.ifEmpty { "未设置（直连）" }
+        lines += "socket 文件：" + (if (socketPath.isNotEmpty() && File(socketPath).exists()) "存在" else "不存在")
+        lines += "Gecko 经桥发起的连接数：${bridgeConnections.get()}" + bridgeError.takeIf { it.isNotEmpty() }?.let { "，最近错误：$it" }.orEmpty()
+        if (lastError.isNotEmpty()) lines += "错误：$lastError"
+        if (r != null && isRunning) {
+            lines += "自检 1（直接连 Xray）：" + selfTest { s ->
+                Socket().use {
+                    it.soTimeout = PROBE_TIMEOUT_MS
+                    it.connect(InetSocketAddress("127.0.0.1", r.port), 1000)
+                    s(it.getInputStream(), it.getOutputStream(), r.user to r.pass)
+                }
+            }
+            lines += "自检 2（经 socket 文件和桥，模拟 Gecko）：" + selfTest { s ->
+                LocalSocket().use {
+                    it.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
+                    it.soTimeout = PROBE_TIMEOUT_MS
+                    s(it.inputStream, it.outputStream, null)
+                }
+            }
+            lines += ""
+            lines += "Xray 日志（最后 12 行）："
+            lines += runCatching { File(r.dir, "config.log").readLines().filter { it.isNotBlank() }.takeLast(12) }.getOrDefault(emptyList())
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun selfTest(run: ((InputStream, OutputStream, Pair<String, String>?) -> String) -> String): String {
+        val start = System.nanoTime()
+        return runCatching {
+            val status = run { input, output, auth -> SocksProbe.httpGet(input, output, auth) }
+            "$status，${(System.nanoTime() - start) / 1_000_000} ms"
+        }.getOrElse { "失败：" + (it.message ?: it.javaClass.simpleName) }
+    }
+
+    private fun startBridge(file: File, bridge: SocksBridge) {
         file.delete()
         val socket = LocalSocket(LocalSocket.SOCKET_STREAM)
         socket.bind(LocalSocketAddress(file.path, LocalSocketAddress.Namespace.FILESYSTEM))
@@ -167,7 +295,6 @@ object XrayController {
         serverSocket = socket
         server = listener
         socketPath = file.path
-        val bridge = SocksBridge(port, user, pass, pool)
         pool.execute {
             while (server === listener) {
                 val client = runCatching { listener.accept() }.getOrNull() ?: break
@@ -175,9 +302,27 @@ object XrayController {
                     runCatching { client.close() }
                     break
                 }
-                pool.execute { bridge.serve(client.inputStream, client.outputStream, client) }
+                bridgeConnections.incrementAndGet()
+                pool.execute { serveCounted(bridge, client.inputStream, client.outputStream, client) }
             }
         }
+    }
+
+    /** Compatibility mode: the bridge also listens on a random 127.0.0.1 port (no password). */
+    private fun startTcpBridge(bridge: SocksBridge) {
+        val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        tcpBridge = listener
+        pool.execute {
+            while (tcpBridge === listener) {
+                val client = runCatching { listener.accept() }.getOrNull() ?: break
+                bridgeConnections.incrementAndGet()
+                pool.execute { serveCounted(bridge, client.getInputStream(), client.getOutputStream(), client) }
+            }
+        }
+    }
+
+    private fun serveCounted(bridge: SocksBridge, input: InputStream, output: OutputStream, closeable: java.io.Closeable) {
+        runCatching { bridge.serve(input, output, closeable) }.onFailure { bridgeError = it.message ?: it.javaClass.simpleName }
     }
 
     private fun stopBlocking() {
@@ -193,6 +338,9 @@ object XrayController {
             runCatching { serverSocket?.close() }
         }
         serverSocket = null
+        tcpBridge?.let { runCatching { it.close() } }
+        tcpBridge = null
+        running = null
         process?.let {
             it.destroy()
             runCatching { it.waitFor() }

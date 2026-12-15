@@ -29,6 +29,14 @@ internal object GeckoPrefs {
         setInt("network.proxy.type", 1)
     }
 
+    /** Compatibility mode: SOCKS5 on 127.0.0.1:[port] (the bridge), with remote DNS. */
+    fun useSocksTcp(port: Int) {
+        useSocksFile("")
+        setString("network.proxy.socks", "127.0.0.1")
+        setInt("network.proxy.socks_port", port)
+        setInt("network.proxy.type", 1)
+    }
+
     /** Back to direct connections. */
     fun clearProxy() {
         setInt("network.proxy.type", 0)

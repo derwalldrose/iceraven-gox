@@ -3387,6 +3387,12 @@ class Settings(
         default = "",
     )
 
+    /** Let Gecko reach the bridge on a 127.0.0.1 port instead of the unix socket file. */
+    var goxXrayTcpBridge by booleanPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_tcp_bridge),
+        default = false,
+    )
+
     /** Retrieves the current DohSettingsMode based on trrMode */
     fun getDohSettingsMode(): Engine.DohSettingsMode {
         return when (trrMode) {

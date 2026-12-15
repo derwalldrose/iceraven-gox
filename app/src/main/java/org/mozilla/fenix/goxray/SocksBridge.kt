@@ -27,6 +27,7 @@ class SocksBridge(
     private val user: String,
     private val pass: String,
     private val executor: ExecutorService,
+    private val onError: (String) -> Unit = {},
 ) {
     /** Serves one accepted browser connection; returns when either side closes. */
     fun serve(client: InputStream, clientOut: OutputStream, closeClient: Closeable) {
@@ -46,7 +47,8 @@ class SocksBridge(
             }
             pipe(client, up)
             runCatching { socket.shutdownOutput() }
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            onError(e.message ?: e.javaClass.simpleName)
             runCatching { closeClient.close() }
             runCatching { upstream?.close() }
         }

@@ -24,13 +24,11 @@ import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.mozilla.fenix.ext.components
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.util.concurrent.Executors
 
 /** Settings dialog for the built-in Xray: switch, nodes (import, edit, delete, latency), routing. */
 object XraySettingsDialog {
-    private val pool = Executors.newFixedThreadPool(4)
+    private val pool = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
 
     /** One-line summary for the settings entry. */
@@ -131,10 +129,11 @@ object XraySettingsDialog {
             })
             addView(button("手动添加") { editLink(context, "") { addLinks(it) } })
             addView(button("测速") {
-                nodes.forEach { link ->
+                val app = context.applicationContext
+                nodes.forEachIndexed { index, link ->
                     latency[link] = "…"
                     pool.execute {
-                        val result = tcpLatency(link)
+                        val result = XrayController.realDelay(app, link, index)
                         main.post {
                             latency[link] = result
                             refresh()
@@ -143,6 +142,7 @@ object XraySettingsDialog {
                 }
                 refresh()
             })
+            addView(button("诊断") { showDiagnostics(context) })
         }
 
         val bypass = RadioButton(context).apply {
@@ -168,6 +168,10 @@ object XraySettingsDialog {
         val doh = field("DoH，留空用 ${XrayConfig.DEFAULT_DOH}（走节点）", settings.goxXrayDoh)
         val direct = field("总是直连的网站，逗号分隔", settings.goxXrayDirectSites, multi = true)
         val proxy = field("总是走代理的网站，逗号分隔", settings.goxXrayProxySites, multi = true)
+        val tcpBridge = CheckBox(context).apply {
+            text = "兼容模式：浏览器经本机端口连 Xray（socket 文件不通时再开；开启期间本机其他应用也能用这个端口）"
+            isChecked = settings.goxXrayTcpBridge
+        }
 
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         fun header(text: String) = TextView(context).apply {
@@ -188,6 +192,7 @@ object XraySettingsDialog {
             addView(doh, lp)
             addView(direct, lp)
             addView(proxy, lp)
+            addView(tcpBridge, lp)
         }
         refresh()
 
@@ -214,6 +219,7 @@ object XraySettingsDialog {
                 settings.goxXrayDoh = dohText
                 settings.goxXrayDirectSites = XrayController.sites(direct.text.toString()).joinToString(", ")
                 settings.goxXrayProxySites = XrayController.sites(proxy.text.toString()).joinToString(", ")
+                settings.goxXrayTcpBridge = tcpBridge.isChecked
                 settings.goxXrayEnabled = enabled.isChecked
                 dialog.dismiss()
                 applyWithToast(context, onSaved)
@@ -279,15 +285,24 @@ object XraySettingsDialog {
         Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
     }
 
-    /** TCP connect time to the node; UDP-only protocols cannot be measured this way. */
-    private fun tcpLatency(link: String): String {
-        val scheme = link.substringBefore("://").lowercase()
-        if (scheme == "hysteria2" || scheme == "hy2") return "UDP"
-        val (host, port) = XrayConfig.endpointOf(link) ?: return "?"
-        val start = System.nanoTime()
-        return runCatching {
-            Socket().use { it.connect(InetSocketAddress(host, port), 3000) }
-            "${(System.nanoTime() - start) / 1_000_000} ms"
-        }.getOrDefault("超时")
+    private fun showDiagnostics(context: Context) {
+        val text = TextView(context).apply {
+            text = "正在检测…"
+            setTextIsSelectable(true)
+            val pad = (20 * context.resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            textSize = 12f
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle("Xray 诊断")
+            .setView(ScrollView(context).apply { addView(text) })
+            .setPositiveButton("复制") { _, _ -> copy(context, text.text.toString()) }
+            .setNegativeButton("关闭", null)
+            .show()
+        val app = context.applicationContext
+        pool.execute {
+            val result = runCatching { XrayController.diagnose(app) }.getOrElse { "诊断出错：" + it.message }
+            main.post { if (dialog.isShowing) text.text = result }
+        }
     }
 }
