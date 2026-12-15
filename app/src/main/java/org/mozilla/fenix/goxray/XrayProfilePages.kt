@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.DialogInterface
 import android.graphics.Color
 import android.text.InputType
-import android.text.format.DateUtils
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
@@ -211,9 +210,19 @@ object XrayProfilePages {
         }
     }
 
+    private fun ago(ms: Long): String {
+        val min = ms / 60_000
+        return when {
+            min < 1 -> "刚刚"
+            min < 60 -> "$min 分钟前"
+            min < 60 * 24 -> "${min / 60} 小时前"
+            else -> "${min / 60 / 24} 天前"
+        }
+    }
+
     /** One line for a subscription in lists. */
     fun summary(s: XrayProfiles.Subscription): String {
-        val updated = if (s.updatedAt == 0L) "未更新" else DateUtils.getRelativeTimeSpanString(s.updatedAt).toString() + "更新"
+        val updated = if (s.updatedAt == 0L) "未更新" else ago(System.currentTimeMillis() - s.updatedAt) + "更新"
         return listOfNotNull(
             "${s.links.size} 个节点 · $updated" + if (s.autoUpdate) " · 自动" else "",
             s.info.takeIf { it.isNotEmpty() },
