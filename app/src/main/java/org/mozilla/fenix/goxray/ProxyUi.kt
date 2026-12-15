@@ -36,6 +36,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.R as appcompatR
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -74,12 +75,12 @@ internal class ProxyUi(val context: Context) {
     val containerHighest = attr(materialR.attr.colorSurfaceContainerHighest, if (isLight) 0xFFE3E1E6.toInt() else 0xFF36343B.toInt())
     val onSurface = attr(materialR.attr.colorOnSurface, if (isLight) Color.BLACK else Color.WHITE)
     val onSurfaceVariant = attr(materialR.attr.colorOnSurfaceVariant, Color.GRAY)
-    val primary = attr(materialR.attr.colorPrimary, 0xFF7542E5.toInt())
+    val primary = attr(appcompatR.attr.colorPrimary, 0xFF7542E5.toInt())
     val onPrimary = attr(materialR.attr.colorOnPrimary, Color.WHITE)
     val primaryContainer = attr(materialR.attr.colorPrimaryContainer, 0xFFE9DDFF.toInt())
     val onPrimaryContainer = attr(materialR.attr.colorOnPrimaryContainer, Color.BLACK)
     val outlineVariant = attr(materialR.attr.colorOutlineVariant, Color.LTGRAY)
-    val error = attr(materialR.attr.colorError, 0xFFB3261E.toInt())
+    val error = attr(appcompatR.attr.colorError, 0xFFB3261E.toInt())
     val success = if (isLight) 0xFF1B7F3B.toInt() else 0xFF7FD69A.toInt()
     val warning = if (isLight) 0xFF9A6700.toInt() else 0xFFFFC66D.toInt()
     val lp: LinearLayout.LayoutParams get() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
