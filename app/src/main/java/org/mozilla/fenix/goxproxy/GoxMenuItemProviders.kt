@@ -5,7 +5,6 @@
 package org.mozilla.fenix.goxproxy
 
 import android.content.Context
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -141,7 +140,7 @@ class ProxySwitchMenuItemProvider(
         )
 }
 
-/** Menu item turning the built-in Xray on or off; opens settings when no node is set up. */
+/** Menu item opening the Xray page; the badge shows whether Xray is on. */
 class XrayMenuItemProvider(
     private val context: Context,
     target: MenuTarget,
@@ -153,14 +152,9 @@ class XrayMenuItemProvider(
     override fun handles(event: MenuEvent) = event == GoxMenuEvent.XrayToggle
 
     override fun onEvent(event: MenuEvent, menu: MenuHost) {
-        if (XrayController.selectedNode(settings) == null) {
-            Toast.makeText(context, "先在 设置 → Xray 代理 里导入节点", Toast.LENGTH_LONG).show()
-            menu.navigate(NavGraphDirections.actionGlobalSettingsFragment())
-            return
-        }
+        // Like tapping v2rayNG's icon: open the Xray page; start/stop and node choice live there.
         menu.dismiss()
-        settings.goxXrayEnabled = !settings.goxXrayEnabled
-        XraySettingsDialog.applyWithToast(context)
+        XraySettingsDialog.show(context) {}
     }
 
     private fun item(): StandardMenuItem {

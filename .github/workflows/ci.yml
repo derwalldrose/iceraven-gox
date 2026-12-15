@@ -54,6 +54,8 @@ jobs:
       - name: Bundle Xray (sha256-pinned)
         env:
           XRAY_VERSION: v26.11.9
+          GEOSITE_RELEASE: "202612142204"
+          GEOSITE_SHA256: 338ee3a952623c7e8d62e59ee1076bb43f645a124fac749a8e0e66d8687ba196
         run: |
           set -euo pipefail
           base="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}"
@@ -69,6 +71,10 @@ jobs:
           fetch Xray-android-amd64.zip 48c266cdb9660dade968814e2f91d84e6aff534b7c3762ca3e385fb8aa475bd8 x86_64
           # No Android arm32 build upstream; the static linux/arm one runs on Android.
           fetch Xray-linux-arm32-v7a.zip 19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3 armeabi-v7a
+          # geosite from Loyalsoldier/v2ray-rules-dat (what v2rayNG uses): has gfw/greatfire for the blacklist preset.
+          curl -fsSL --retry 3 -o app/src/main/assets/xray/geosite.dat \
+            "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/${GEOSITE_RELEASE}/geosite.dat"
+          echo "${GEOSITE_SHA256}  app/src/main/assets/xray/geosite.dat" | sha256sum -c -
           ls -l app/src/main/jniLibs/*/libxray.so app/src/main/assets/xray/
 
       - name: Setup Gradle

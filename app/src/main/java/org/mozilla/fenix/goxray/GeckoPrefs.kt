@@ -26,6 +26,8 @@ internal object GeckoPrefs {
         setString("network.proxy.no_proxies_on", "")
         // Fail instead of silently loading pages without the proxy.
         setBool("network.proxy.failover_direct", false)
+        // WebRTC: no direct UDP (it would reveal the real IP); only TCP through the proxy.
+        setBool("media.peerconnection.ice.proxy_only_if_behind_proxy", true)
         setInt("network.proxy.type", 1)
     }
 
@@ -42,6 +44,7 @@ internal object GeckoPrefs {
         setInt("network.proxy.type", 0)
         setString("network.proxy.socks", "")
         setInt("network.proxy.socks_port", 0)
+        setBool("media.peerconnection.ice.proxy_only_if_behind_proxy", false)
     }
 
     private fun setString(name: String, value: String) = set(name, PREF_TYPE_STRING) { b, k -> b.putString(k, value) }

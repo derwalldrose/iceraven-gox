@@ -82,6 +82,9 @@ object XrayController {
     }
 
     /** Whether Xray is switched on and has a node to use. */
+    /** The routing rules in use: saved ones, or the preset for the old mode setting. */
+    fun rules(settings: Settings): List<XrayRouting.Rule> = XrayRouting.load(settings.goxXrayRules, settings.goxXrayMode)
+
     fun isActive(settings: Settings): Boolean = settings.goxXrayEnabled && selectedNode(settings) != null
 
     /**
@@ -138,7 +141,8 @@ object XrayController {
                 link,
                 dir,
                 "config.json",
-                mode = if (settings.goxXrayMode == "global") XrayConfig.Mode.GLOBAL else XrayConfig.Mode.BYPASS_CN,
+                rules = rules(settings),
+                domainStrategy = settings.goxXrayDomainStrategy,
                 doh = settings.goxXrayDoh.trim(),
                 directSites = sites(settings.goxXrayDirectSites),
                 proxySites = sites(settings.goxXrayProxySites),
@@ -173,7 +177,8 @@ object XrayController {
         link: String,
         dir: File,
         configName: String,
-        mode: XrayConfig.Mode = XrayConfig.Mode.GLOBAL,
+        rules: List<XrayRouting.Rule> = emptyList(),
+        domainStrategy: String = XrayRouting.DEFAULT_DOMAIN_STRATEGY,
         doh: String = "",
         directSites: List<String> = emptyList(),
         proxySites: List<String> = emptyList(),
@@ -194,7 +199,8 @@ object XrayController {
                     socksPort = port,
                     socksUser = user,
                     socksPass = pass,
-                    mode = mode,
+                    rules = rules,
+                    domainStrategy = domainStrategy,
                     doh = doh,
                     directSites = directSites,
                     proxySites = proxySites,

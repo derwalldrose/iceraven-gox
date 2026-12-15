@@ -8,7 +8,6 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.DialogInterface
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -16,19 +15,14 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -345,7 +339,7 @@ object XraySettingsDialog {
                 PopupMenu(context, anchor).apply {
                     menu.add(0, 1, 0, "测试全部节点延迟")
                     menu.add(0, 2, 0, "按延迟排序")
-                    menu.add(0, 3, 0, "分流设置")
+                    menu.add(0, 3, 0, "路由设置")
                     menu.add(0, 4, 0, "诊断")
                     setOnMenuItemClickListener { item ->
                         when (item.itemId) {
@@ -357,7 +351,7 @@ object XraySettingsDialog {
                                 save()
                                 refresh()
                             }
-                            3 -> showRouting(context) { if (settings.goxXrayEnabled) applyNow() }
+                            3 -> XrayRoutingPage.show(context) { if (settings.goxXrayEnabled) applyNow() }
                             4 -> showDiagnostics(context)
                         }
                         true
@@ -399,69 +393,7 @@ object XraySettingsDialog {
         dialog.show()
     }
 
-    /** Routing options: mode, DoH, always-direct / always-proxy sites, TCP bridge. */
-    private fun showRouting(context: Context, onSaved: () -> Unit) {
-        val settings = context.components.settings
-        val pad = (20 * context.resources.displayMetrics.density).toInt()
-        val bypass = RadioButton(context).apply {
-            id = View.generateViewId()
-            text = "国内网站直连（推荐）"
-        }
-        val global = RadioButton(context).apply {
-            id = View.generateViewId()
-            text = "全部走代理"
-        }
-        val mode = RadioGroup(context).apply {
-            addView(bypass)
-            addView(global)
-            check(if (settings.goxXrayMode == "global") global.id else bypass.id)
-        }
-        fun field(hint: String, value: String, multi: Boolean = false) = EditText(context).apply {
-            this.hint = hint
-            setText(value)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
-                (if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
-            if (!multi) isSingleLine = true
-        }
-        val doh = field("DoH，留空用 ${XrayConfig.DEFAULT_DOH}（走节点）", settings.goxXrayDoh)
-        val direct = field("总是直连的网站，逗号分隔", settings.goxXrayDirectSites, multi = true)
-        val proxy = field("总是走代理的网站，逗号分隔", settings.goxXrayProxySites, multi = true)
-        val tcpBridge = CheckBox(context).apply {
-            text = "兼容模式：浏览器经本机端口连 Xray（socket 文件不通时再开；开启期间本机其他应用也能用这个端口）"
-            isChecked = settings.goxXrayTcpBridge
-        }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        val layout = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-            listOf(mode, doh, direct, proxy, tcpBridge).forEach { addView(it, lp) }
-        }
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("分流设置")
-            .setView(ScrollView(context).apply { addView(layout) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton("保存", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val dohText = doh.text.toString().trim()
-                if (dohText.isNotEmpty() && !dohText.startsWith("https://") && !dohText.startsWith("https+local://")) {
-                    doh.error = "需要 https:// 或 https+local:// 开头"
-                    return@setOnClickListener
-                }
-                settings.goxXrayMode = if (mode.checkedRadioButtonId == global.id) "global" else "bypass_cn"
-                settings.goxXrayDoh = dohText
-                settings.goxXrayDirectSites = XrayController.sites(direct.text.toString()).joinToString(", ")
-                settings.goxXrayProxySites = XrayController.sites(proxy.text.toString()).joinToString(", ")
-                settings.goxXrayTcpBridge = tcpBridge.isChecked
-                dialog.dismiss()
-                onSaved()
-            }
-        }
-        dialog.show()
-    }
-
-    private fun color(context: Context, attr: Int, fallback: Int): Int {
+    internal fun color(context: Context, attr: Int, fallback: Int): Int {
         val value = TypedValue()
         if (!context.theme.resolveAttribute(attr, value, true)) return fallback
         return if (value.resourceId != 0) {
@@ -471,7 +403,7 @@ object XraySettingsDialog {
         }
     }
 
-    private fun selectableBackground(context: Context): Int {
+    internal fun selectableBackground(context: Context): Int {
         val value = TypedValue()
         context.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)
         return value.resourceId

@@ -3387,6 +3387,18 @@ class Settings(
         default = "",
     )
 
+    /** Xray routing rules as JSON (see XrayRouting); empty means the preset for [goxXrayMode]. */
+    var goxXrayRules by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_rules),
+        default = "",
+    )
+
+    /** Xray routing.domainStrategy: AsIs (default, like v2rayNG), IPIfNonMatch or IPOnDemand. */
+    var goxXrayDomainStrategy by stringPreference(
+        key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_domain_strategy),
+        default = "AsIs",
+    )
+
     /** Let Gecko reach the bridge on a 127.0.0.1 port instead of the unix socket file. */
     var goxXrayTcpBridge by booleanPreference(
         key = appContext.getPreferenceKey(R.string.pref_key_gox_xray_tcp_bridge),

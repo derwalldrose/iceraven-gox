@@ -15,9 +15,6 @@ import java.util.Base64
  * tested on a plain JVM.
  */
 object XrayConfig {
-    /** Proxy every site, or send mainland China sites and LAN addresses direct. */
-    enum class Mode { GLOBAL, BYPASS_CN }
-
     /**
      * @property socksPort Local SOCKS5 port on 127.0.0.1. It requires [socksUser]/[socksPass], so
      *   other apps on the device cannot use it; the browser reaches it through [SocksBridge].
@@ -26,7 +23,9 @@ object XrayConfig {
         val socksPort: Int,
         val socksUser: String,
         val socksPass: String,
-        val mode: Mode = Mode.BYPASS_CN,
+        /** v2rayNG-style rules in order; empty sends everything through the node. */
+        val rules: List<XrayRouting.Rule> = emptyList(),
+        val domainStrategy: String = XrayRouting.DEFAULT_DOMAIN_STRATEGY,
         val doh: String = DEFAULT_DOH,
         val directSites: List<String> = emptyList(),
         val proxySites: List<String> = emptyList(),
@@ -91,10 +90,10 @@ object XrayConfig {
 
     /** The complete config: a SOCKS inbound for the browser, the proxy, direct and block outbounds. */
     fun build(link: String, options: Options): JSONObject {
+        // Mainland domains resolve through AliDNS directly, the rest through the DoH (via the node).
+        // DNS is only used for direct connections and for IPIfNonMatch/IPOnDemand.
         val dns = JSONArray()
-        if (options.mode == Mode.BYPASS_CN) {
-            dns.put(JSONObject().put("address", CN_DOH).put("domains", JSONArray().put("geosite:cn")).put("skipFallback", true))
-        }
+        dns.put(JSONObject().put("address", CN_DOH).put("domains", JSONArray().put("geosite:cn")).put("skipFallback", true))
         dns.put(options.doh.ifBlank { DEFAULT_DOH })
 
         val rules = JSONArray()
@@ -104,13 +103,10 @@ object XrayConfig {
             domains.forEach { list.put("domain:$it") }
             rules.put(JSONObject().put("type", "field").put("domain", list).put("outboundTag", tag))
         }
+        // Per-site choices from the main menu come first, then the rule list.
         rule("direct", options.directSites)
         rule("proxy", options.proxySites)
-        rules.put(JSONObject().put("type", "field").put("ip", JSONArray().put("geoip:private")).put("outboundTag", "direct"))
-        if (options.mode == Mode.BYPASS_CN) {
-            rules.put(JSONObject().put("type", "field").put("domain", JSONArray().put("geosite:cn")).put("outboundTag", "direct"))
-            rules.put(JSONObject().put("type", "field").put("ip", JSONArray().put("geoip:cn")).put("outboundTag", "direct"))
-        }
+        options.rules.forEach { r -> XrayRouting.toXray(r)?.let { rules.put(it) } }
 
         require(options.socksPort in 1..65535 && options.socksUser.isNotEmpty() && options.socksPass.isNotEmpty()) {
             "SOCKS inbound needs a port and credentials"
@@ -158,7 +154,7 @@ object XrayConfig {
             .put(
                 "routing",
                 JSONObject()
-                    .put("domainStrategy", if (options.mode == Mode.BYPASS_CN) "IPIfNonMatch" else "AsIs")
+                    .put("domainStrategy", options.domainStrategy.takeIf { it in XrayRouting.DOMAIN_STRATEGIES } ?: XrayRouting.DEFAULT_DOMAIN_STRATEGY)
                     .put("rules", rules),
             )
     }
