@@ -6,10 +6,17 @@ on:
     branches:
       - iceraven
 
+# A new push cancels the run still in progress, so a stuck build does not block the next one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   release-automation:
     name: Build App
     runs-on: ubuntu-latest
+    # Normal builds take 16-20 minutes; do not hang for the default 6 hours.
+    timeout-minutes: 50
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
