@@ -1,0 +1,18 @@
+[
+ {
+  "ipv4": "10.144.0.2/16",
+  "hostname": "b",
+  "proxy_cidrs": "",
+  "next_hop_hostname": "Local",
+  "path_len": 0,
+  "version": "2.6.4-8428a89d"
+ },
+ {
+  "ipv4": "10.144.0.1/16",
+  "hostname": "srv",
+  "proxy_cidrs": "172.31.9.0/24",
+  "next_hop_hostname": "DIRECT",
+  "path_len": 1,
+  "version": "2.6.4-8428a89d"
+ }
+]

@@ -9,6 +9,7 @@ import org.mozilla.fenix.utils.Settings
 import org.mozilla.gecko.EventDispatcher
 import org.mozilla.gecko.util.GeckoBundle
 import java.util.concurrent.Executors
+import org.mozilla.fenix.goxray.goxXrayEnabled
 
 /**
  * Website-edge overlay. Does not persist over [Settings.dohProviderUrl].

@@ -30,6 +30,10 @@ jobs:
           java-version: 25
           distribution: temurin
 
+      # About a minute; fails fast before the long build. Tools are sha256-pinned in the script.
+      - name: Proxy unit tests
+        run: ./tools/gox-tests/run.sh
+
       - name: Restore release keystore
         env:
           ICERAVEN_KEYSTORE_BASE64: ${{ secrets.ICERAVEN_KEYSTORE_BASE64 }}

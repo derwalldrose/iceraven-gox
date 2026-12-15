@@ -14,6 +14,7 @@ import android.widget.TextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.mozilla.fenix.R
 import org.mozilla.fenix.ext.components
+import org.mozilla.fenix.goxray.goxProxyPrefix
 
 /** Settings dialog for the proxy address. */
 object GoxProxySettingsDialog {

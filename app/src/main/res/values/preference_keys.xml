@@ -282,23 +282,8 @@
     <string name="pref_key_doh_txt_host" translatable="false">pref_key_doh_txt_host</string>
     <string name="pref_key_doh_txt_cached" translatable="false">pref_key_doh_txt_cached</string>
     <string name="pref_key_doh_txt_cached_host" translatable="false">pref_key_doh_txt_cached_host</string>
-    <string name="pref_key_gox_proxy_prefix" translatable="false">pref_key_gox_proxy_prefix</string>
     <string name="pref_key_gox_proxy_settings" translatable="false">pref_key_gox_proxy_settings</string>
-    <string name="pref_key_gox_xray_enabled" translatable="false">pref_key_gox_xray_enabled</string>
-    <string name="pref_key_gox_xray_nodes" translatable="false">pref_key_gox_xray_nodes</string>
-    <string name="pref_key_gox_xray_selected" translatable="false">pref_key_gox_xray_selected</string>
-    <string name="pref_key_gox_xray_mode" translatable="false">pref_key_gox_xray_mode</string>
-    <string name="pref_key_gox_xray_doh" translatable="false">pref_key_gox_xray_doh</string>
-    <string name="pref_key_gox_xray_direct_sites" translatable="false">pref_key_gox_xray_direct_sites</string>
-    <string name="pref_key_gox_xray_proxy_sites" translatable="false">pref_key_gox_xray_proxy_sites</string>
     <string name="pref_key_gox_xray_settings" translatable="false">pref_key_gox_xray_settings</string>
-    <string name="pref_key_gox_xray_tcp_bridge" translatable="false">pref_key_gox_xray_tcp_bridge</string>
-    <string name="pref_key_gox_xray_rules" translatable="false">pref_key_gox_xray_rules</string>
-    <string name="pref_key_gox_xray_core" translatable="false">pref_key_gox_xray_core</string>
-    <string name="pref_key_gox_xray_subs" translatable="false">pref_key_gox_xray_subs</string>
-    <string name="pref_key_gox_xray_domain_strategy" translatable="false">pref_key_gox_xray_domain_strategy</string>
-    <string name="pref_key_gox_easytier" translatable="false">pref_key_gox_easytier</string>
-    <string name="pref_key_gox_proxy_service" translatable="false">pref_key_gox_proxy_service</string>
 
     <!-- Tracking Protection Settings -->
     <string name="pref_key_etp_learn_more" translatable="false">pref_key_etp_learn_more</string>

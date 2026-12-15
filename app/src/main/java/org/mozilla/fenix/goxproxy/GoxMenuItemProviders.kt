@@ -30,6 +30,8 @@ import org.mozilla.fenix.components.menu.MenuItemProvider
 import org.mozilla.fenix.components.menu.MenuTarget
 import org.mozilla.fenix.goxray.XrayController
 import org.mozilla.fenix.goxray.XraySettingsDialog
+import org.mozilla.fenix.goxray.goxXrayDirectSites
+import org.mozilla.fenix.goxray.goxXrayProxySites
 import org.mozilla.fenix.utils.Settings
 
 /** Menu events of the gox menu items. */

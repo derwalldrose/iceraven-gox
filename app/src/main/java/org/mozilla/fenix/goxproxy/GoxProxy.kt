@@ -5,6 +5,8 @@
 package org.mozilla.fenix.goxproxy
 
 import org.mozilla.fenix.utils.Settings
+import org.mozilla.fenix.goxray.goxProxyPrefix
+import org.mozilla.fenix.goxray.goxXrayEnabled
 
 /**
  * Switching between opening a page directly and through the web proxy, by hand: long press on a
