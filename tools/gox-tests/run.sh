@@ -30,7 +30,7 @@ fetch $M/org/json/json/20260814/json-20260814.jar 7dd2de1533e766e2b6c07d8194da85
 SRC=$ROOT/app/src/main/java/org/mozilla/fenix/goxray
 TEST=$ROOT/app/src/test/java/org/mozilla/fenix/goxray
 # The Android-free part of the proxy. Add a file here when a test needs it.
-PURE="EasyTierOptions ExitInfo NodeLink ProxyServiceOptions XrayConfig XrayCoreOptions XrayProfiles XrayRouting"
+PURE="SocksBridge EasyTierOptions ExitInfo NodeLink ProxyServiceOptions XrayConfig XrayCoreOptions XrayProfiles XrayRouting"
 FILES=()
 for f in $PURE; do FILES+=("$SRC/$f.kt"); done
 CP=$CACHE/junit.jar:$CACHE/hamcrest.jar:$CACHE/json.jar

@@ -36,7 +36,11 @@ class SocksBridge(
     constructor(xrayPort: Int, user: String, pass: String, executor: ExecutorService, onError: (String) -> Unit = {}) :
         this({ Upstream(xrayPort, user, pass) }, executor, onError)
 
-    /** Serves one accepted browser connection; returns when either side closes. */
+    /**
+     * Serves one accepted browser connection; returns when either side closes. [closeClient] must
+     * also wake a read blocked on the browser side (shut the socket down, not only close it), or
+     * the browser never learns that Xray closed the connection and waits on it forever.
+     */
     fun serve(client: InputStream, clientOut: OutputStream, closeClient: Closeable) {
         var xraySocket: Socket? = null
         try {
@@ -51,7 +55,9 @@ class SocksBridge(
             val down = socket.getInputStream()
             executor.execute {
                 pipe(down, clientOut)
+                // Xray closed it (node error, timeout, restart): end the browser's side as well.
                 runCatching { closeClient.close() }
+                runCatching { socket.close() }
             }
             pipe(client, up)
             runCatching { socket.shutdownOutput() }

@@ -131,6 +131,7 @@ object ProxyServicePage {
             mode.row?.summary(mode.label())
             val privateDns = if (o.vpn) strictPrivateDns(context) else null
             val (title, detail, color) = when {
+                !o.vpn && ProxyService.revoked -> Triple("已断开", "其他 App 开启了 VPN，系统只允许一个 VPN，这里已自动关闭。浏览器不受影响，需要时再打开。", ui.warning)
                 !o.vpn -> Triple("未开启", null, ui.onSurfaceVariant)
                 privateDns != null -> Triple("其他 App 可能打不开网页", privateDnsWarning(privateDns), ui.warning)
                 ProxyService.lastError.isNotEmpty() -> Triple("出错了", ProxyService.lastError, ui.error)

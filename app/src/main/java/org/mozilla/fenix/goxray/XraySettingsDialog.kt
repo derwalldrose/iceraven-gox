@@ -460,8 +460,9 @@ object XraySettingsDialog {
             }
             if (o.keepAlive) parts += "后台保持"
             if (ProxyService.lastError.isNotEmpty()) return ProxyService.lastError to ui.error
+            if (!o.vpn && ProxyService.revoked) parts += "VPN 已被其他 App 接管，已自动关闭"
             return (parts.joinToString(" · ").ifEmpty { "未开启 · 让其他 App 也走代理，或让浏览器在后台不被关掉" }) to
-                (if (ProxyService.tun != null) ui.success else ui.onSurfaceVariant)
+                (if (ProxyService.tun != null) ui.success else if (!o.vpn && ProxyService.revoked) ui.warning else ui.onSurfaceVariant)
         }
 
         fun etSummary(): Pair<String, Int> {

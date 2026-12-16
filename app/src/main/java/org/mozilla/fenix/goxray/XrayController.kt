@@ -704,7 +704,13 @@ object XrayController {
                         break
                     }
                     bridgeConnections.incrementAndGet()
-                    pool.execute { serveCounted(client.inputStream, client.outputStream, client) }
+                    // LocalSocket.close() does not wake a read blocked in another thread; shutdown does.
+                    val shut = java.io.Closeable {
+                        runCatching { client.shutdownInput() }
+                        runCatching { client.shutdownOutput() }
+                        client.close()
+                    }
+                    pool.execute { serveCounted(client.inputStream, client.outputStream, shut) }
                 }
             }
         }
@@ -716,7 +722,12 @@ object XrayController {
                 while (tcpBridge === listener) {
                     val client = runCatching { listener.accept() }.getOrNull() ?: break
                     bridgeConnections.incrementAndGet()
-                    pool.execute { serveCounted(client.getInputStream(), client.getOutputStream(), client) }
+                    val shut = java.io.Closeable {
+                        runCatching { client.shutdownInput() }
+                        runCatching { client.shutdownOutput() }
+                        client.close()
+                    }
+                    pool.execute { serveCounted(client.getInputStream(), client.getOutputStream(), shut) }
                 }
             }
         } else if (!tcp && tcpBridge != null) {

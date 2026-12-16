@@ -70,6 +70,7 @@ class ProxyService : VpnService() {
                 val opened = runCatching { establish(options) }
                 tun = opened.getOrNull()
                 tunKey = if (tun != null) key else ""
+                if (tun != null) revoked = false
                 lastError = opened.exceptionOrNull()?.let { "VPN 启动失败：" + (it.message ?: it.javaClass.simpleName) }
                     ?: if (tun == null) "VPN 没有授权，或被其他 VPN 占用" else ""
                 if (tun == null) {
@@ -124,7 +125,7 @@ class ProxyService : VpnService() {
     override fun onRevoke() {
         val settings = applicationContext.components.settings
         settings.goxProxyService = XrayController.serviceOptions(settings).copy(vpn = false).toJson()
-        lastError = "VPN 已被系统或其他 VPN 关闭"
+        revoked = true
         io.execute { reconcile() }
     }
 
@@ -165,6 +166,10 @@ class ProxyService : VpnService() {
             private set
 
         @Volatile var lastError: String = ""
+            private set
+
+        /** Another VPN (or the system) took the VPN over; VPN mode was turned off. Cleared when it is on again. */
+        @Volatile var revoked: Boolean = false
             private set
 
         val isRunning: Boolean get() = instance != null
