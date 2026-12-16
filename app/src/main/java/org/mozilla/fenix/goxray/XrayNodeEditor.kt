@@ -48,8 +48,19 @@ object XrayNodeEditor {
 
     /** Empty form for [scheme] with v2rayNG-like defaults. */
     fun addProtocol(context: Context, scheme: String, onDone: (String) -> Unit) {
-        val node = NodeLink.Node(scheme, port = if (scheme == "socks") 1080 else 443)
+        val node = NodeLink.Node(
+            scheme,
+            port = when (scheme) {
+                "socks" -> 1080
+                TsubasaNode.SCHEME -> TsubasaNode.DEFAULT_PORT
+                else -> 443
+            },
+        )
         when (scheme) {
+            TsubasaNode.SCHEME -> {
+                node["addr"] = TsubasaNode.DEFAULT_ADDR
+                node["paths"] = TsubasaNode.DEFAULT_PATHS.toString()
+            }
             "vless" -> {
                 node["encryption"] = "none"
                 node["type"] = "tcp"
@@ -107,6 +118,17 @@ object XrayNodeEditor {
                 f.choice("加密方式", NodeLink.CIPHER, VMESS_CIPHERS)
             }
             "trojan", "hysteria2" -> f.text("密码", NodeLink.PASSWORD)
+            TsubasaNode.SCHEME -> {
+                f.text("密码", NodeLink.PASSWORD)
+                f.text("内部地址（每个客户端不同）", "addr", TsubasaNode.DEFAULT_ADDR)
+                f.text("路径数（1–${TsubasaNode.MAX_PATHS}）", "paths", TsubasaNode.DEFAULT_PATHS.toString(), number = true)
+                f.note(
+                    "服务端：tsubasa-tun -mode server -listen :${TsubasaNode.DEFAULT_PORT} -tun-addr 10.9.0.1/24 -multi -fec -obfs -streams。" +
+                        "FEC 和混淆固定开启。同一台服务器的每个客户端（比如家里的电脑和这部手机）要用不同的内部地址。" +
+                        "App 会在后台运行 yamabiko 客户端，只在用到这个节点时运行。\n" +
+                        "tsubasa / yamabiko 使用 PolyForm Noncommercial 许可，只能个人非商业使用。",
+                )
+            }
             "ss" -> {
                 f.choice("加密方式", NodeLink.METHOD, SS_METHODS)
                 f.text("密码", NodeLink.PASSWORD)
@@ -182,7 +204,7 @@ object XrayNodeEditor {
                     node.host.isBlank() -> "地址不能为空"
                     port == null || port !in 1..65535 -> "端口无效"
                     scheme in setOf("vless", "vmess") && node[NodeLink.ID].isBlank() -> "用户 ID 不能为空"
-                    scheme in setOf("trojan", "hysteria2", "ss") && node[NodeLink.PASSWORD].isBlank() -> "密码不能为空"
+                    scheme in setOf("trojan", "hysteria2", "ss", TsubasaNode.SCHEME) && node[NodeLink.PASSWORD].isBlank() -> "密码不能为空"
                     scheme == "wireguard" && (node[NodeLink.SECRET].isBlank() || node["publickey"].isBlank()) -> "私钥和对端公钥不能为空"
                     else -> null
                 }

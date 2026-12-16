@@ -126,6 +126,43 @@ jobs:
           fetch armv7 93b1d2831e45db1fd3ca1d8d68c191b300bd69d331ca1858394a0cf884363cc3 armeabi-v7a
           ls -l app/src/main/jniLibs/*/libeasytier*.so
 
+      # tsubasa nodes: the yamabiko client, built from its tagged source (no Android release
+      # upstream). PolyForm Noncommercial: personal, non-commercial use only; the licence and its
+      # Required Notice ship in the APK's assets.
+      - name: Fetch yamabiko source (commit-pinned)
+        env:
+          YAMABIKO_TAG: v1.0.0-rc.2.1
+          YAMABIKO_COMMIT: f82426f16b914b70a36b9c6831a16fc243a8aed4
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch "$YAMABIKO_TAG" https://github.com/AFK-in-RL/yamabiko "$RUNNER_TEMP/yamabiko"
+          test "$(git -C "$RUNNER_TEMP/yamabiko" rev-parse HEAD)" = "$YAMABIKO_COMMIT"
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.3
+          cache-dependency-path: ${{ runner.temp }}/yamabiko/go.sum
+
+      - name: Bundle yamabiko
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/yamabiko"
+          build() { # GOOS GOARCH abi [GOARM]
+            mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/$3"
+            # go.sum pins every dependency. android/arm and android/amd64 need cgo, so those
+            # ABIs get the static Linux build, which runs on Android too.
+            CGO_ENABLED=0 GOOS=$1 GOARCH=$2 GOARM=${4:-} go build -trimpath -ldflags "-s -w -buildid=" \
+              -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/$3/libyamabiko.so" ./cmd/yamabiko
+          }
+          build android arm64 arm64-v8a
+          build linux amd64 x86_64
+          build linux arm armeabi-v7a 7
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets/licenses"
+          cp LICENSE "$GITHUB_WORKSPACE/app/src/main/assets/licenses/yamabiko-LICENSE.txt"
+          cp NOTICE "$GITHUB_WORKSPACE/app/src/main/assets/licenses/yamabiko-NOTICE.txt"
+          ls -l "$GITHUB_WORKSPACE"/app/src/main/jniLibs/*/libyamabiko.so
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 

@@ -127,6 +127,7 @@ object XrayConfig {
                 scheme == "wireguard" || scheme == "wg" -> wireguard(parse(text))
                 scheme == "masque" -> masque(parse(text))
                 text == DIRECT_LINK -> freedom()
+                scheme == TsubasaNode.SCHEME -> tsubasaPlaceholder(text)
                 else -> throw IllegalArgumentException("不支持的链接类型：${scheme.ifEmpty { "?" }}")
             }
         out.put("tag", "proxy")
@@ -402,6 +403,18 @@ object XrayConfig {
     }
 
     // ---- share links ----
+
+    /**
+     * A `tsubasa://` node is run by the app's yamabiko client, and the app replaces the link with
+     * `socks://127.0.0.1:PORT` before building a config. This only checks the link; the outbound
+     * points at a closed port so that, should it ever be used unreplaced, nothing goes out.
+     */
+    private fun tsubasaPlaceholder(text: String): JSONObject {
+        TsubasaNode.parse(text)
+        return JSONObject()
+            .put("protocol", "socks")
+            .put("settings", JSONObject().put("servers", JSONArray().put(JSONObject().put("address", "127.0.0.1").put("port", 1))))
+    }
 
     /** `scheme://user@host:port/path?query#name`, with IPv6 hosts in brackets. */
     data class Link(

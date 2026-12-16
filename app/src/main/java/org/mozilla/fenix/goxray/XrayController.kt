@@ -86,8 +86,12 @@ object XrayController {
 
     private data class Running(val dir: File, val port: Int, val user: String, val pass: String)
 
+    /** The `tsubasa://` nodes the browser's core holds; let go after the next core has its own. */
+    @Volatile private var mainTsubasa: List<String> = emptyList()
+
     /** An Xray process started for one node, listening for SOCKS5 with password on 127.0.0.1:[port]. */
-    class Instance(val process: Process, val port: Int, val user: String, val pass: String, val log: File)
+    /** A started core; [tsubasa] are the `tsubasa://` nodes it holds (see [TsubasaController]). */
+    class Instance(val process: Process, val port: Int, val user: String, val pass: String, val log: File, val tsubasa: List<String> = emptyList())
 
     /** Last start error or unexpected exit, shown in settings; empty while running fine. */
     @Volatile var lastError: String = ""
@@ -173,6 +177,17 @@ object XrayController {
         val wantTun = link != null && ProxyService.vpnWanted(app)
         if (wantTun != (ProxyService.tun != null)) main.post { ProxyService.sync(app) }
         stopXray()
+        // Released only after the new core holds its own, so a client both use keeps running.
+        val oldTsubasa = mainTsubasa
+        mainTsubasa = emptyList()
+        try {
+            applyCore(app, settings, link, easyTier, wantTun, onResult)
+        } finally {
+            oldTsubasa.forEach { TsubasaController.release(it) }
+        }
+    }
+
+    private fun applyCore(app: Context, settings: Settings, link: String?, easyTier: XrayConfig.EasyTierRoute?, wantTun: Boolean, onResult: (String?) -> Unit) {
         val state = app.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
         if (link == null) {
             wanted = false
@@ -233,6 +248,7 @@ object XrayController {
                 tun = tun,
             )
         process = instance.process
+        mainTsubasa = instance.tsubasa
         pidOf(instance.process)?.let { File(dir, "pid").writeText(it.toString()) }
         running = Running(dir, instance.port, instance.user, instance.pass)
         val myGeneration = ++generation
@@ -407,7 +423,53 @@ object XrayController {
         val user = randomHex(8)
         val pass = randomHex(16)
         val settings = app.components.settings
-        val members = if (XrayProfiles.isComposite(link)) XrayProfiles.resolve(link, nodes(settings), subs(settings)) else emptyList()
+        val held = mutableListOf<String>()
+        try {
+            return launchWith(app, binary, dir, configName, port, user, pass, link, settings, held, rules, domainStrategy, doh, directSites, proxySites, core, easyTier, tun)
+        } catch (e: Throwable) {
+            held.forEach { TsubasaController.release(it) }
+            throw e
+        }
+    }
+
+    /**
+     * A `tsubasa://` node becomes `socks://127.0.0.1:PORT` of its running client, which is held
+     * (added to [held]) until the core stops. In a chain it can only be the first hop: later hops
+     * are dialled through the one before, which cannot reach 127.0.0.1 on the phone.
+     */
+    private fun local(app: Context, link: String, held: MutableList<String>, hop: Int = 0): String {
+        if (!TsubasaNode.isTsubasa(link)) return link
+        require(hop == 0) { "tsubasa 节点在链式代理里只能放第一个" }
+        val port = TsubasaController.acquire(app, link)
+        held += link
+        return "socks://127.0.0.1:$port#" + java.net.URLEncoder.encode(XrayConfig.nameOf(link), "UTF-8").replace("+", "%20")
+    }
+
+    @Suppress("LongParameterList")
+    private fun launchWith(
+        app: Context,
+        binary: File,
+        dir: File,
+        configName: String,
+        port: Int,
+        user: String,
+        pass: String,
+        original: String,
+        settings: Settings,
+        held: MutableList<String>,
+        rules: List<XrayRouting.Rule>,
+        domainStrategy: String,
+        doh: String,
+        directSites: List<String>,
+        proxySites: List<String>,
+        core: XrayCoreOptions,
+        easyTier: XrayConfig.EasyTierRoute?,
+        tun: ParcelFileDescriptor?,
+    ): Instance {
+        val chain = original.startsWith(XrayProfiles.CHAIN_SCHEME, true)
+        val members = (if (XrayProfiles.isComposite(original)) XrayProfiles.resolve(original, nodes(settings), subs(settings)) else emptyList())
+            .mapIndexed { i, m -> local(app, m, held, if (chain) i else 0) }
+        val link = local(app, original, held)
         val hosts = (members.ifEmpty { listOf(link) })
             .mapNotNull { XrayConfig.endpointOf(it)?.first }
             .distinct()
@@ -451,7 +513,7 @@ object XrayController {
             }
             Thread.sleep(50)
         }
-        return Instance(started, port, user, pass, log)
+        return Instance(started, port, user, pass, log, held.toList())
     }
 
     /** All our child processes start here, one at a time, so a VPN interface on stdin reaches only the one meant. */
@@ -635,6 +697,7 @@ object XrayController {
             e.message?.take(40) ?: "失败"
         } finally {
             instance.process.destroy()
+            instance.tsubasa.forEach { TsubasaController.release(it) }
             File(dir, "test-$index.json").delete()
             File(dir, "test-$index.log").delete()
         }
@@ -678,6 +741,7 @@ object XrayController {
             lines += "组网路由：" + EasyTierController.route(app).cidrs.joinToString(", ").ifEmpty { "（还没有）" }
             EasyTierController.peerTable(app).takeIf { it.isNotBlank() }?.let { lines += it.trim() }
         }
+        lines += TsubasaController.describe()
         if (r != null && isRunning) {
             lines += "自检 1（直接连代理核心）：" + selfTest { s ->
                 Socket().use {

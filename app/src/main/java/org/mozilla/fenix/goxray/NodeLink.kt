@@ -35,6 +35,7 @@ object NodeLink {
         "http" to "HTTP",
         "wireguard" to "WireGuard",
         "masque" to "MASQUE",
+        TsubasaNode.SCHEME to "tsubasa（抗丢包 UDP 隧道）",
     )
 
     class Node(
@@ -71,7 +72,7 @@ object NodeLink {
         if (scheme == "https") node["security"] = "tls"
         when (scheme) {
             "vless" -> node[ID] = l.user
-            "trojan", "hysteria2" -> node[PASSWORD] = l.user
+            "trojan", "hysteria2", TsubasaNode.SCHEME -> node[PASSWORD] = l.user
             "wireguard", "masque" -> node[SECRET] = l.user
             "http", "https" -> {
                 node[USER] = l.user.substringBefore(':')

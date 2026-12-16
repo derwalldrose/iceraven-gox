@@ -108,4 +108,6 @@ manifest.json
 
 # Xray is downloaded by CI (see ci.yml)
 app/src/main/jniLibs/*/libxray.so
+app/src/main/jniLibs/*/libyamabiko.so
+app/src/main/assets/licenses/yamabiko-*
 app/src/main/assets/xray/
