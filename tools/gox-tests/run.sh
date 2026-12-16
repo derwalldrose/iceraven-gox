@@ -9,7 +9,7 @@ mkdir -p "$CACHE"
 
 fetch() { # url sha256 file
   if [ ! -f "$CACHE/$3" ] || ! echo "$2  $CACHE/$3" | sha256sum -c --status; then
-    curl -fsSL --retry 3 -o "$CACHE/$3.part" "$1"
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$CACHE/$3.part" "$1"
     echo "$2  $CACHE/$3.part" | sha256sum -c --quiet
     mv "$CACHE/$3.part" "$CACHE/$3"
   fi
