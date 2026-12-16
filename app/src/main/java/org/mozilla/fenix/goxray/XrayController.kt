@@ -598,7 +598,9 @@ object XrayController {
     fun realDelay(app: Context, link: String, index: Int): String {
         val dir = File(app.filesDir, "xray").apply { mkdirs() }
         val core = core(app.components.settings)
-        val instance = runCatching { launch(app, link, dir, "test-$index.json", core = core.copy(logLevel = "warning")) }
+        // A node inside the virtual network is only reachable through the running EasyTier.
+        val easyTier = if (EasyTierController.isRunning) EasyTierController.route(app) else null
+        val instance = runCatching { launch(app, link, dir, "test-$index.json", core = core.copy(logLevel = "warning"), easyTier = easyTier) }
             .getOrElse { return it.message ?: "启动失败" }
         return try {
             val start = System.nanoTime()
