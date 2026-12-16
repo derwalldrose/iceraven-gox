@@ -60,6 +60,20 @@ class XrayConfigTest {
     }
 
     @Test
+    fun nodeInVirtualNetworkDialsThroughEasyTier() {
+        val et = XrayConfig.EasyTierRoute(18080, listOf("10.144.144.0/24"), mapOf("n100" to "10.144.144.200"))
+        fun dialer(link: String, route: XrayConfig.EasyTierRoute? = et): String {
+            val out = XrayConfig.build(link, XrayConfig.Options(10800, "u", "p", easyTier = route)).getJSONArray("outbounds").getJSONObject(0)
+            return out.optJSONObject("streamSettings")?.optJSONObject("sockopt")?.optString("dialerProxy").orEmpty()
+        }
+        assertEquals("easytier", dialer("socks://10.144.144.200:11083#home"))
+        assertEquals("easytier", dialer("socks://n100.et.net:11083#home"))
+        assertEquals("", dialer("socks://192.168.0.200:11083#lan"))
+        assertEquals("", dialer("socks://10.144.144.200:11083#home", route = null))
+        assertEquals("", dialer("vless://b831381d-6324-4d53-ad4f-8cda48b30811@a.example.com:443?security=tls&type=tcp#x"))
+    }
+
+    @Test
     fun coreOptions() {
         assertEquals("https://m/x", XrayCoreOptions.fromJson(XrayCoreOptions(geoUrl = "https://m/x").toJson()).geoUrl)
         assertEquals(XrayCoreOptions(), XrayCoreOptions.fromJson(""))

@@ -290,6 +290,17 @@ object XrayConfig {
             val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
             sockopt.put("domainStrategy", "UseIPv4")
         }
+        // A node inside the virtual network (say a SOCKS proxy on a home box at 10.144.144.200) is
+        // only reachable through EasyTier; the phone itself has no route there.
+        options.easyTier?.let { et ->
+            for (proxy in proxies) {
+                if (!inVirtualNetwork(endpointOf(proxy)?.first ?: continue, et)) continue
+                val stream = proxy.optJSONObject("streamSettings") ?: JSONObject().also { proxy.put("streamSettings", it) }
+                val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
+                // Later hops of a chain are already dialled through the hop before them.
+                if (!sockopt.has("dialerProxy")) sockopt.put("dialerProxy", TAG_EASYTIER)
+            }
+        }
         val strategy = options.domainStrategy.takeIf { it in XrayRouting.DOMAIN_STRATEGIES } ?: XrayRouting.DEFAULT_DOMAIN_STRATEGY
         if (balancer != null) {
             // Everything that would go to "proxy" goes to the balancer instead, including unmatched traffic.
@@ -338,6 +349,15 @@ object XrayConfig {
             .put("routing", routing)
         observatory?.let { config.put(it.first, it.second) }
         return config
+    }
+
+    /** [host] is a virtual-network address (in one of the routed CIDRs) or a `name.et.net` peer name. */
+    internal fun inVirtualNetwork(host: String, et: EasyTierRoute): Boolean {
+        if (host.endsWith("." + EasyTierOptions.DNS_SUFFIX, ignoreCase = true)) return true
+        return et.cidrs.any { cidr ->
+            val len = cidr.substringAfter('/', "")
+            len.isNotEmpty() && EasyTierOptions.network("$host/$len") == cidr
+        }
     }
 
     private fun freedom(): JSONObject =
