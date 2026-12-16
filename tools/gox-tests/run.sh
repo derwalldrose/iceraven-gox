@@ -7,25 +7,37 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CACHE=${GOX_TEST_CACHE:-/tmp/gox-tests}
 mkdir -p "$CACHE"
 
-fetch() { # url sha256 file
-  if [ ! -f "$CACHE/$3" ] || ! echo "$2  $CACHE/$3" | sha256sum -c --status; then
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$CACHE/$3.part" "$1"
-    echo "$2  $CACHE/$3.part" | sha256sum -c --quiet
-    mv "$CACHE/$3.part" "$CACHE/$3"
-  fi
+fetch() { # sha256 file url [mirror-url...]
+  local sum=$1 file=$2 url
+  shift 2
+  if [ -f "$CACHE/$file" ] && echo "$sum  $CACHE/$file" | sha256sum -c --status; then return; fi
+  for url in "$@"; do
+    if curl -fsSL --connect-timeout 20 --retry 4 --retry-all-errors --retry-delay 5 -o "$CACHE/$file.part" "$url" &&
+      echo "$sum  $CACHE/$file.part" | sha256sum -c --status; then
+      mv "$CACHE/$file.part" "$CACHE/$file"
+      return
+    fi
+    echo "download failed or checksum mismatch: $url" >&2
+  done
+  # Shows up as an annotation on the GitHub Actions run.
+  echo "::error::gox-tests could not download $file (tried: $*)"
+  exit 1
 }
 
 KOTLIN_VERSION=2.4.21
 if [ -z "${KOTLINC:-}" ]; then
-  fetch "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSION/kotlin-compiler-$KOTLIN_VERSION.zip" \
-    7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd kotlinc.zip
+  fetch 7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd kotlinc.zip \
+    "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSION/kotlin-compiler-$KOTLIN_VERSION.zip"
   [ -x "$CACHE/kotlinc/bin/kotlinc" ] || (cd "$CACHE" && unzip -q -o kotlinc.zip)
   KOTLINC=$CACHE/kotlinc/bin/kotlinc
 fi
-M=https://repo1.maven.org/maven2
-fetch $M/junit/junit/4.13.2/junit-4.13.2.jar 8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3 junit.jar
-fetch $M/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar 66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9 hamcrest.jar
-fetch $M/org/json/json/20260814/json-20260814.jar 7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe json.jar
+# Maven Central, then Google's mirror of it (same files; the checksum decides).
+maven() { # sha256 file path
+  fetch "$1" "$2" "https://repo1.maven.org/maven2/$3" "https://maven-central.storage-download.googleapis.com/maven2/$3"
+}
+maven 8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3 junit.jar junit/junit/4.13.2/junit-4.13.2.jar
+maven 66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9 hamcrest.jar org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
+maven 7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe json.jar org/json/json/20260814/json-20260814.jar
 
 SRC=$ROOT/app/src/main/java/org/mozilla/fenix/goxray
 TEST=$ROOT/app/src/test/java/org/mozilla/fenix/goxray

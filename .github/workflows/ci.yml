@@ -30,6 +30,13 @@ jobs:
           java-version: 25
           distribution: temurin
 
+      # The test tools (kotlinc, junit, json), kept between runs so a flaky download does not fail the build.
+      - name: Cache proxy test tools
+        uses: actions/cache@v6
+        with:
+          path: /tmp/gox-tests
+          key: gox-tests-${{ hashFiles('tools/gox-tests/run.sh') }}
+
       # About a minute; fails fast before the long build. Tools are sha256-pinned in the script.
       - name: Proxy unit tests
         run: ./tools/gox-tests/run.sh
