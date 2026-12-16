@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object XrayController {
     private const val TAG = "GoxXray"
     private const val STARTUP_TIMEOUT_MS = 15_000L
+    private const val GEO_ATTEMPTS = 3
     private const val STATE_PREFS = "gox_xray_state"
     private const val PROBE_TIMEOUT_MS = 8_000
     private const val RESTART_WINDOW_MS = 60_000L
@@ -526,7 +527,7 @@ object XrayController {
         var verified = 0
         try {
             for (name in names) {
-                val r = SocksHttp.fetch("GET", "$base/$name", headers, proxy = proxy, timeoutMs = 30_000, maxBody = GEO_MAX_BYTES)
+                val r = geoFetch(name, proxy) { SocksHttp.fetch("GET", "$base/$name", headers, proxy = proxy, timeoutMs = 30_000, maxBody = GEO_MAX_BYTES) }
                 if (r.code !in 200..299) throw IllegalStateException("$name：服务器返回 ${r.code}")
                 if (r.body.size < 64 * 1024) throw IllegalStateException("$name：文件太小（${r.body.size} 字节），不像规则文件")
                 val actual = java.security.MessageDigest.getInstance("SHA-256").digest(r.body).joinToString("") { "%02x".format(it) }
@@ -562,6 +563,26 @@ object XrayController {
             .putLong("geoUpdatedAt", System.currentTimeMillis()).putString("geoInfo", info).apply()
         if (wantedLink(settings) != null) apply(app)
         return info
+    }
+
+    /** Retries a stalled download, then says which file failed and whether it went through the proxy. */
+    private fun geoFetch(name: String, proxy: SocksHttp.Proxy?, get: () -> SocksHttp.Response): SocksHttp.Response {
+        var last: java.io.IOException? = null
+        repeat(GEO_ATTEMPTS) { attempt ->
+            try {
+                return get()
+            } catch (e: java.io.IOException) {
+                last = e
+                if (attempt < GEO_ATTEMPTS - 1) Thread.sleep(1_000L * (attempt + 1))
+            }
+        }
+        val reason = last?.message ?: last?.javaClass?.simpleName.orEmpty()
+        val route = if (proxy != null) {
+            "经代理下载，试了 $GEO_ATTEMPTS 次。可以换个节点再试"
+        } else {
+            "代理没开，是直连 GitHub 下载的，国内常常超时。先打开代理再更新"
+        }
+        throw IllegalStateException("$name 下载失败（$reason）。$route，或把下载地址换成能访问的镜像。")
     }
 
     /** `xray run -test` with the current rules, so a broken file never replaces a working one. */
